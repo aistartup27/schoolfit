@@ -1,0 +1,312 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Master Gate parent check for subcollections
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidSchoolProfile(p) {
+      return p is map
+        && p.keys().hasAll(['school', 'grade', 'classNum'])
+        && p.keys().hasOnly(['school', 'grade', 'classNum'])
+        && p.grade is int && p.grade >= 1 && p.grade <= 6
+        && p.classNum is int && p.classNum >= 1 && p.classNum <= 30
+        && p.school is map
+        && p.school.keys().hasAll(['atptCode', 'atptName', 'schoolCode', 'schoolName', 'level', 'address', 'region'])
+        && p.school.keys().hasOnly(['atptCode', 'atptName', 'schoolCode', 'schoolName', 'level', 'address', 'region'])
+        && p.school.atptCode is string && p.school.atptCode.size() >= 1 && p.school.atptCode.size() <= 16
+        && p.school.atptName is string && p.school.atptName.size() <= 60
+        && p.school.schoolCode is string && p.school.schoolCode.size() >= 1 && p.school.schoolCode.size() <= 20
+        && p.school.schoolName is string && p.school.schoolName.size() >= 1 && p.school.schoolName.size() <= 80
+        && p.school.level in ['초등학교', '중학교', '고등학교']
+        && p.school.address is string && p.school.address.size() <= 200
+        && p.school.region is string && p.school.region.size() <= 30;
+    }
+
+    function isValidPushSettings(ps) {
+      return ps is map
+        && ps.keys().hasAll(['morningMeal', 'morningMealTime', 'importantNotice', 'todoDeadlineReminder'])
+        && ps.keys().hasOnly(['morningMeal', 'morningMealTime', 'importantNotice', 'todoDeadlineReminder'])
+        && ps.morningMeal is bool
+        && ps.morningMealTime is string && ps.morningMealTime.size() <= 10
+        && ps.importantNotice is bool
+        && ps.todoDeadlineReminder is bool;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'theme',
+          'fontScale',
+          'userAllergies',
+          'readNoticeIds',
+          'bookmarkedNoticeIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'profile',
+          'savedProfiles',
+          'theme',
+          'fontScale',
+          'userAllergies',
+          'pushSettings',
+          'readNoticeIds',
+          'bookmarkedNoticeIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && (!('profile' in data) || isValidSchoolProfile(data.profile))
+        && (!('savedProfiles' in data) || (
+          data.savedProfiles is list
+          && data.savedProfiles.size() <= 5
+          && (data.savedProfiles.size() == 0 || isValidSchoolProfile(data.savedProfiles[0]))
+        ))
+        && data.theme in ['light', 'dark', 'system']
+        && data.fontScale in ['small', 'medium', 'large']
+        && data.userAllergies is list
+        && data.userAllergies.size() <= 19
+        && (data.userAllergies.size() == 0 || (data.userAllergies[0] is int && data.userAllergies[0] >= 1 && data.userAllergies[0] <= 19))
+        && (!('pushSettings' in data) || isValidPushSettings(data.pushSettings))
+        && data.readNoticeIds is list
+        && data.readNoticeIds.size() <= 100
+        && (data.readNoticeIds.size() == 0 || (data.readNoticeIds[0] is string && data.readNoticeIds[0].size() <= 64))
+        && data.bookmarkedNoticeIds is list
+        && data.bookmarkedNoticeIds.size() <= 100
+        && (data.bookmarkedNoticeIds.size() == 0 || (data.bookmarkedNoticeIds[0] is string && data.bookmarkedNoticeIds[0].size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTodo(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'subject',
+          'category',
+          'dueDate',
+          'completed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'subject',
+          'category',
+          'dueDate',
+          'completed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 30
+        && data.category in ['수행평가', '준비물', '숙제', '시험']
+        && isValidDateStr(data.dueDate)
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDDay(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'date',
+          'category',
+          'color',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'date',
+          'category',
+          'color',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && isValidDateStr(data.date)
+        && data.category in ['시험', '모의고사', '수행평가', '기타']
+        && data.color in ['red', 'blue', 'amber', 'emerald']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (PII Isolated, Single-Owner Only) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Sync full preferences & profile settings
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'displayName',
+            'profile',
+            'savedProfiles',
+            'theme',
+            'fontScale',
+            'userAllergies',
+            'pushSettings',
+            'readNoticeIds',
+            'bookmarkedNoticeIds',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Subcollection: /users/{userId}/todos/{todoId} ---
+      match /todos/{todoId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(todoId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(todoId)
+          && isValidTodo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(todoId)
+          && isValidTodo(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId)
+          && (
+            // Action: Toggle completion
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt'])
+            ||
+            // Action: Edit todo details
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'category', 'dueDate', 'completed', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(todoId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+      }
+
+      // --- Subcollection: /users/{userId}/ddays/{ddayId} ---
+      match /ddays/{ddayId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(ddayId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(ddayId)
+          && isValidDDay(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(ddayId)
+          && isValidDDay(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId)
+          && (
+            // Action: Edit custom D-Day details
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'category', 'color', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(ddayId)
+          && existing().ownerId == request.auth.uid
+          && hasParentUser(userId);
+      }
+    }
+  }
+}

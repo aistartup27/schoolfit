@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Synced school profile, preferences, allergies, push settings, and notice state for a SchoolFit user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Owner verified email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Owner display name from Google account."
+        },
+        "profile": {
+          "type": "object",
+          "description": "Currently active school, grade, and class selection."
+        },
+        "savedProfiles": {
+          "type": "array",
+          "description": "Up to 5 saved sibling or multi-school profiles."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "description": "App appearance theme."
+        },
+        "fontScale": {
+          "type": "string",
+          "enum": ["small", "medium", "large"],
+          "description": "Readable font size preference."
+        },
+        "userAllergies": {
+          "type": "array",
+          "description": "Bounded list (max 19) of NEIS allergy numeric codes."
+        },
+        "pushSettings": {
+          "type": "object",
+          "description": "Notification preferences for meals, notices, and reminders."
+        },
+        "readNoticeIds": {
+          "type": "array",
+          "description": "Bounded list (max 100) of read notice IDs."
+        },
+        "bookmarkedNoticeIds": {
+          "type": "array",
+          "description": "Bounded list (max 100) of bookmarked notice IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last synced server timestamp."
+        }
+      },
+      "required": ["uid", "theme", "fontScale", "userAllergies", "readNoticeIds", "bookmarkedNoticeIds", "createdAt", "updatedAt"]
+    },
+    "UserTodo": {
+      "title": "UserTodo",
+      "description": "Personal school assignment, supplies, or exam study todo item synced under a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Todo description."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "School subject name."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["수행평가", "준비물", "숙제", "시험"],
+          "description": "Todo classification."
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Target due date in YYYY-MM-DD format."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the todo item is completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last updated server timestamp."
+        }
+      },
+      "required": ["ownerId", "title", "subject", "category", "dueDate", "completed", "createdAt", "updatedAt"]
+    },
+    "UserDDay": {
+      "title": "UserDDay",
+      "description": "Custom exam or academic schedule D-Day pinned by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "D-Day event title."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Target event date in YYYY-MM-DD format."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["시험", "모의고사", "수행평가", "기타"],
+          "description": "D-Day category."
+        },
+        "color": {
+          "type": "string",
+          "enum": ["red", "blue", "amber", "emerald"],
+          "description": "Accent color token."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last updated server timestamp."
+        }
+      },
+      "required": ["ownerId", "title", "date", "category", "color", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Per-user synced school settings and preferences document."
+    },
+    "/users/{userId}/todos/{todoId}": {
+      "schema": { "$ref": "#/entities/UserTodo" },
+      "description": "Per-user synced school todos and assignments subcollection."
+    },
+    "/users/{userId}/ddays/{ddayId}": {
+      "schema": { "$ref": "#/entities/UserDDay" },
+      "description": "Per-user synced custom exam and event D-Days subcollection."
+    }
+  }
+}

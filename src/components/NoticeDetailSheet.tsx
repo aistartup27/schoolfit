@@ -1,0 +1,139 @@
+import React from 'react';
+import { Bookmark, CalendarClock, CheckCircle2, ExternalLink, PlusCircle } from 'lucide-react';
+import { NoticeItem } from '../types/school';
+import { BottomSheet } from './BottomSheet';
+import { calculateDDay, formatDDayLabel, formatFullDate, formatShortDate } from '../utils/dateUtils';
+
+interface NoticeDetailSheetProps {
+  notice: NoticeItem | null;
+  isBookmarked: boolean;
+  onClose: () => void;
+  onToggleBookmark: (id: string) => void;
+  onAddToTodo: (notice: NoticeItem) => void;
+}
+
+export const NoticeDetailSheet: React.FC<NoticeDetailSheetProps> = ({
+  notice,
+  isBookmarked,
+  onClose,
+  onToggleBookmark,
+  onAddToTodo,
+}) => {
+  if (!notice) return null;
+
+  const deadlineDiff =
+    notice.requiresSubmission && notice.deadline ? calculateDDay(notice.deadline) : null;
+  const showDeadline = deadlineDiff !== null && deadlineDiff >= 0;
+
+  return (
+    <BottomSheet
+      open={Boolean(notice)}
+      onClose={onClose}
+      title={notice.type}
+      footer={
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onToggleBookmark(notice.id)}
+            className={`min-w-[50px] h-[50px] rounded-2xl flex items-center justify-center border transition-all active:scale-95 ${
+              isBookmarked
+                ? 'bg-[#FFF5E5] dark:bg-[#3A2B14] border-[#FF9500]/40 text-[#FF9500]'
+                : 'bg-[#F2F4F6] dark:bg-[#2A2A2D] border-transparent text-[#4E5968] dark:text-[#B0B8C1]'
+            }`}
+            aria-label={isBookmarked ? '북마크 해제' : '북마크 저장'}
+          >
+            <Bookmark className="w-5 h-5" fill={isBookmarked ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onAddToTodo(notice);
+              onClose();
+            }}
+            className="flex-1 h-[50px] rounded-2xl bg-[#3182F6] hover:bg-[#1B64DA] text-white text-[15px] font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-all"
+          >
+            <PlusCircle className="w-[18px] h-[18px]" />
+            <span>할 일 메모에 추가하기</span>
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* Status & Metadata */}
+        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+          {notice.isImportant && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F04452] text-white text-[11.5px] font-bold">
+              필독
+            </span>
+          )}
+          <span className="font-semibold text-[#3182F6]">{notice.type}</span>
+          <span className="text-[#D1D6DB] dark:text-[#48484A]" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-[#6B7684] dark:text-[#98A2B3]">{notice.author}</span>
+          <span className="text-[#D1D6DB] dark:text-[#48484A]" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-[#6B7684] dark:text-[#98A2B3] tabular-nums">
+            {formatFullDate(notice.date)}
+          </span>
+        </div>
+
+        {/* Title */}
+        <h3 className="text-[19px] leading-[1.4] font-bold text-[#191F28] dark:text-[#F2F4F6]">
+          {notice.title}
+        </h3>
+
+        {/* Deadline Bar (shown ONLY for active submission notices) */}
+        {showDeadline && notice.deadline && (
+          <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#FFF0F1] dark:bg-[#321B1D]">
+            <div className="flex items-center gap-2 text-[#D92D3A] dark:text-[#FF7A85]">
+              <CalendarClock className="w-4 h-4 shrink-0" />
+              <span className="text-[13.5px] font-semibold">
+                제출 마감일 {formatShortDate(notice.deadline)}
+              </span>
+            </div>
+            <span className="text-[13px] font-extrabold text-[#F04452] tabular-nums">
+              {formatDDayLabel(deadlineDiff)}
+            </span>
+          </div>
+        )}
+
+        {/* 1-Line Key Summary */}
+        <div className="p-4 rounded-2xl bg-[#F2F4F6] dark:bg-[#262629]">
+          <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#3182F6] mb-1.5">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>핵심 1줄 요약</span>
+          </div>
+          <p className="text-[14.5px] leading-[1.55] font-semibold text-[#191F28] dark:text-[#F2F4F6]">
+            {notice.summary}
+          </p>
+        </div>
+
+        {/* Body Content */}
+        <div className="pt-1 text-[14.5px] leading-[1.72] text-[#333D4B] dark:text-[#D1D6DB] whitespace-pre-line select-text">
+          {notice.content}
+        </div>
+
+        {notice.sourceUrl && (
+          <a
+            href={notice.sourceUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full h-[44px] rounded-2xl bg-[#EBF3FE] dark:bg-[#1B2B44] text-[#3182F6] text-[13.5px] font-bold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform"
+          >
+            <ExternalLink className="w-4 h-4" />
+            <span>학교 홈페이지 원문 보기</span>
+          </a>
+        )}
+
+        {notice.target && (
+          <div className="pt-3 border-t border-[#F2F4F6] dark:border-[#2C2C2E] flex items-center justify-between text-[12.5px] text-[#8B95A1]">
+            <span>대상</span>
+            <span className="font-medium text-[#4E5968] dark:text-[#B0B8C1]">{notice.target}</span>
+          </div>
+        )}
+      </div>
+    </BottomSheet>
+  );
+};

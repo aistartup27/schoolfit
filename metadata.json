@@ -1,0 +1,6 @@
+{
+  "name": "스쿨핏 (SchoolFit)",
+  "description": "전국 초·중·고등학교 학생과 학부모를 위한 급식, 시간표, 학사일정, 공지사항 올인원 학교 정보 웹앱",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
