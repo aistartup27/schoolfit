@@ -294,6 +294,187 @@ async function fetchDirectNeisTimetable(
   }
 }
 
+async function fetchDirectNeisMonthMeals(
+  school: SchoolInfo,
+  year: number,
+  month1Based: number,
+  signal?: AbortSignal
+): Promise<{ data: MealInfo[]; code?: string } | null> {
+  if (!/^[A-Z][0-9]{2}$/.test(school.atptCode) || !/^[0-9]{6,10}$/.test(school.schoolCode)) {
+    return null;
+  }
+  try {
+    const mm = String(month1Based).padStart(2, '0');
+    const lastDay = new Date(year, month1Based, 0).getDate();
+    const params = new URLSearchParams({
+      KEY: NEIS_BROWSER_KEY,
+      Type: 'json',
+      pIndex: '1',
+      pSize: '200',
+      ATPT_OFCDC_SC_CODE: school.atptCode,
+      SD_SCHUL_CODE: school.schoolCode,
+      MLSV_FROM_YMD: `${year}${mm}01`,
+      MLSV_TO_YMD: `${year}${mm}${String(lastDay).padStart(2, '0')}`,
+    });
+    const resp = await fetch(`${NEIS_DIRECT_BASE}/mealServiceDietInfo?${params.toString()}`, {
+      signal,
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as Record<string, unknown>;
+    const node = json?.mealServiceDietInfo as Array<{ row?: Record<string, string>[] }> | undefined;
+    const rows = node?.[1]?.row;
+    const resultCode = (json?.RESULT as { CODE?: string } | undefined)?.CODE;
+
+    if (Array.isArray(rows)) {
+      const data: MealInfo[] = rows
+        .map((row): MealInfo | null => {
+          const ymd = row.MLSV_YMD || '';
+          if (ymd.length !== 8) return null;
+          const date = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
+          const rawDishes = String(row.DDISH_NM || '')
+            .split(/<br\s*\/?>|\n/i)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const dishes = rawDishes.map((line) => {
+            const allergyMatches = line.match(/\(([0-9.\s]+)\)/g);
+            const allergyCodes: number[] = [];
+            if (allergyMatches) {
+              for (const m of allergyMatches) {
+                m.replace(/[()]/g, '')
+                  .split('.')
+                  .forEach((n) => {
+                    const code = parseInt(n.trim(), 10);
+                    if (code >= 1 && code <= 19 && !allergyCodes.includes(code)) {
+                      allergyCodes.push(code);
+                    }
+                  });
+              }
+            }
+            const name = line
+              .replace(/\(([0-9.\s]+)\)/g, '')
+              .replace(/[*@#]+$/g, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            return { name, allergyCodes };
+          }).filter((d) => d.name.length > 0);
+
+          const mealCodeRaw = String(row.MMEAL_SC_CODE || '2');
+          const mealCode: '1' | '2' | '3' =
+            mealCodeRaw === '1' || mealCodeRaw === '3' ? mealCodeRaw : '2';
+          const mealType: MealInfo['mealType'] =
+            mealCode === '1' ? '조식' : mealCode === '3' ? '석식' : '중식';
+
+          return {
+            date,
+            mealType,
+            mealCode,
+            dishes,
+            calories: String(row.CAL_INFO || '').trim(),
+            nutrition: String(row.NTR_INFO || '').replace(/<br\s*\/?>/gi, ' · ').trim() || undefined,
+            origin: String(row.ORPLC_INFO || '').replace(/<br\s*\/?>/gi, ' · ').trim() || undefined,
+          };
+        })
+        .filter((m): m is MealInfo => Boolean(m && m.dishes.length > 0));
+      return { data };
+    }
+    if (resultCode === 'INFO-200') {
+      return { data: [], code: 'INFO-200' };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function classifyScheduleCategory(title: string, sbtr?: string): AcademicEvent['category'] {
+  if (/(시험|고사|평가|모의|수능|학력평가|지필)/.test(title)) return '시험';
+  if (
+    sbtr === '공휴일' ||
+    sbtr === '휴업일' ||
+    /(방학|휴업|공휴일|신정|설날|추석|성탄절|현충일|광복절|개천절|한글날|삼일절|어린이날|대체공휴일|개교기념일|재량휴업)/.test(
+      title
+    )
+  ) {
+    return '휴업';
+  }
+  if (/(축제|체육대회|소풍|체험학습|수련회|수학여행|발표회|공연|졸업|입학|대회|캠프)/.test(title)) {
+    return '행사';
+  }
+  return '학사';
+}
+
+async function fetchDirectNeisScheduleRange(
+  school: SchoolInfo,
+  fromYmd: string,
+  toYmd: string,
+  grade?: number,
+  signal?: AbortSignal
+): Promise<AcademicEvent[] | null> {
+  if (!/^[A-Z][0-9]{2}$/.test(school.atptCode) || !/^[0-9]{6,10}$/.test(school.schoolCode)) {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams({
+      KEY: NEIS_BROWSER_KEY,
+      Type: 'json',
+      pIndex: '1',
+      pSize: '200',
+      ATPT_OFCDC_SC_CODE: school.atptCode,
+      SD_SCHUL_CODE: school.schoolCode,
+      AA_FROM_YMD: fromYmd,
+      AA_TO_YMD: toYmd,
+    });
+    const resp = await fetch(`${NEIS_DIRECT_BASE}/SchoolSchedule?${params.toString()}`, { signal });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as Record<string, unknown>;
+    const node = json?.SchoolSchedule as Array<{ row?: Record<string, string>[] }> | undefined;
+    const rows = node?.[1]?.row;
+    const resultCode = (json?.RESULT as { CODE?: string } | undefined)?.CODE;
+
+    if (Array.isArray(rows)) {
+      const GRADE_FIELDS: Array<[number, string]> = [
+        [1, 'ONE_GRADE_EVENT_YN'],
+        [2, 'TW_GRADE_EVENT_YN'],
+        [3, 'THREE_GRADE_EVENT_YN'],
+        [4, 'FR_GRADE_EVENT_YN'],
+        [5, 'FIV_GRADE_EVENT_YN'],
+        [6, 'SIX_GRADE_EVENT_YN'],
+      ];
+      const events: AcademicEvent[] = [];
+      const seen = new Set<string>();
+      for (const row of rows) {
+        const ymd = row.AA_YMD || '';
+        const title = String(row.EVENT_NM || '').trim();
+        if (ymd.length !== 8 || !title || title === '토요휴업일') continue;
+        const date = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
+        const key = `${date}:${title}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const grades = GRADE_FIELDS.filter(([, f]) => row[f] === 'Y').map(([g]) => g);
+        const matchesGrade = !grade || grades.length === 0 || grades.includes(grade);
+        events.push({
+          id: `neis-${ymd}-${events.length}`,
+          date,
+          title,
+          category: classifyScheduleCategory(title, row.SBTR_DD_SC_NM),
+          grades: grades.length > 0 ? grades : undefined,
+          matchesGrade,
+          description: String(row.EVENT_CNTNT || '').trim() || undefined,
+        });
+      }
+      events.sort((a, b) => a.date.localeCompare(b.date));
+      return events;
+    }
+    if (resultCode === 'INFO-200') {
+      return [];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function peekWeeklyTimetable(
   school: SchoolInfo,
   grade: number,
@@ -533,6 +714,20 @@ export async function fetchMonthMeals(
 
   const fetchFresh = async (): Promise<ServiceResult<MealInfo[]>> =>
     dedupeInFlight(cacheKey, async () => {
+      // 1) Direct browser -> NEIS first (~150ms in Korea, bypasses overseas Render latency/blocks)
+      const direct = await fetchDirectNeisMonthMeals(school, year, month1Based, options?.signal);
+      if (direct !== null) {
+        writeSwrCache(cacheKey, direct.data, 'neis', direct.code ? { code: direct.code } : undefined);
+        return {
+          data: direct.data,
+          source: 'neis',
+          isStale: false,
+          cachedAt: Date.now(),
+          code: direct.code,
+        };
+      }
+
+      // 2) Backend proxy fallback (includes school homepage scraping fallback)
       const params = new URLSearchParams({
         atptCode: school.atptCode,
         schoolCode: school.schoolCode,
@@ -549,7 +744,7 @@ export async function fetchMonthMeals(
         code?: string;
       }>(`/api/neis/meals-month?${params.toString()}`, {
         timeoutMs: REQUEST_TIMEOUT_MS,
-        retries: 3,
+        retries: 1,
         signal: options?.signal,
       });
 
@@ -697,49 +892,7 @@ export async function fetchWeeklyTimetable(
 
   const fetchFresh = async (): Promise<ServiceResult<WeeklyTimetable>> =>
     dedupeInFlight(cacheKey, async () => {
-      // 1) Try backend proxy first
-      try {
-        const params = new URLSearchParams({
-          level: school.level,
-          atptCode: school.atptCode,
-          schoolCode: school.schoolCode,
-          schoolName: school.schoolName,
-          grade: String(grade),
-          classNum: String(classNum),
-          dates: weekDates.join(','),
-        });
-        if (options?.forceRefresh) {
-          params.set('refresh', '1');
-        }
-
-        const res = await fetchWithRetry<{
-          data: WeeklyTimetable;
-          source: 'neis';
-          code?: string;
-        }>(`/api/neis/timetable?${params.toString()}`, {
-          timeoutMs: REQUEST_TIMEOUT_MS,
-          retries: 1,
-          signal: options?.signal,
-        });
-
-        if (res?.data && !res.data.isPartialWithoutKey && res.data.maxPeriod > 0) {
-          writeSwrCache(cacheKey, res.data, 'neis');
-          return {
-            data: { ...res.data, isStale: false },
-            source: 'neis',
-            isStale: false,
-            cachedAt: Date.now(),
-            code: res.code,
-          };
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          throw err;
-        }
-        // Backend proxy unavailable (e.g. overseas server blocked by NEIS) -> fall back to direct browser NEIS fetch
-      }
-
-      // 2) Direct browser -> NEIS fetch (open.neis.go.kr supports CORS *, fast & reliable from Korea)
+      // 1) Direct browser -> NEIS first (~150ms in Korea, full 1~8 periods, zero overseas Render timeout)
       const directData = await fetchDirectNeisTimetable(
         school,
         grade,
@@ -754,6 +907,41 @@ export async function fetchWeeklyTimetable(
           source: 'neis',
           isStale: false,
           cachedAt: Date.now(),
+        };
+      }
+
+      // 2) Backend proxy fallback
+      const params = new URLSearchParams({
+        level: school.level,
+        atptCode: school.atptCode,
+        schoolCode: school.schoolCode,
+        schoolName: school.schoolName,
+        grade: String(grade),
+        classNum: String(classNum),
+        dates: weekDates.join(','),
+      });
+      if (options?.forceRefresh) {
+        params.set('refresh', '1');
+      }
+
+      const res = await fetchWithRetry<{
+        data: WeeklyTimetable;
+        source: 'neis';
+        code?: string;
+      }>(`/api/neis/timetable?${params.toString()}`, {
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        retries: 1,
+        signal: options?.signal,
+      });
+
+      if (res?.data) {
+        writeSwrCache(cacheKey, res.data, 'neis');
+        return {
+          data: { ...res.data, isStale: false },
+          source: 'neis',
+          isStale: false,
+          cachedAt: Date.now(),
+          code: res.code,
         };
       }
 
@@ -830,6 +1018,27 @@ export async function fetchAcademicSchedule(
 
   const fetchFresh = async (): Promise<ServiceResult<AcademicEvent[]>> =>
     dedupeInFlight(cacheKey, async () => {
+      // 1) Direct browser -> NEIS first (~150ms in Korea)
+      const mm = String(month).padStart(2, '0');
+      const lastDay = new Date(year, month, 0).getDate();
+      const direct = await fetchDirectNeisScheduleRange(
+        school,
+        `${year}${mm}01`,
+        `${year}${mm}${String(lastDay).padStart(2, '0')}`,
+        grade,
+        options?.signal
+      );
+      if (direct !== null) {
+        writeSwrCache(cacheKey, direct, 'neis');
+        return {
+          data: direct,
+          source: 'neis',
+          isStale: false,
+          cachedAt: Date.now(),
+        };
+      }
+
+      // 2) Backend proxy fallback
       const params = new URLSearchParams({
         atptCode: school.atptCode,
         schoolCode: school.schoolCode,
@@ -845,7 +1054,7 @@ export async function fetchAcademicSchedule(
         code?: string;
       }>(`/api/neis/schedule?${params.toString()}`, {
         timeoutMs: REQUEST_TIMEOUT_MS,
-        retries: 3,
+        retries: 1,
         signal: options?.signal,
       });
 
@@ -930,6 +1139,27 @@ export async function fetchUpcomingExams(
 
   const fetchFresh = async (): Promise<ServiceResult<AcademicEvent[]>> =>
     dedupeInFlight(cacheKey, async () => {
+      // 1) Direct browser -> NEIS first (next 4 months in a single fast request)
+      const endDate = new Date(fromDate.getFullYear(), fromDate.getMonth() + 4, 0);
+      const directAll = await fetchDirectNeisScheduleRange(
+        school,
+        toNeisDate(fromDate),
+        toNeisDate(endDate),
+        grade,
+        options?.signal
+      );
+      if (directAll !== null) {
+        const exams = directAll.filter((ev) => ev.category === '시험' && ev.matchesGrade !== false);
+        writeSwrCache(cacheKey, exams, 'neis');
+        return {
+          data: exams,
+          source: 'neis',
+          isStale: false,
+          cachedAt: Date.now(),
+        };
+      }
+
+      // 2) Backend proxy fallback
       const params = new URLSearchParams({
         atptCode: school.atptCode,
         schoolCode: school.schoolCode,
@@ -944,7 +1174,7 @@ export async function fetchUpcomingExams(
         code?: string;
       }>(`/api/neis/upcoming-exams?${params.toString()}`, {
         timeoutMs: REQUEST_TIMEOUT_MS,
-        retries: 3,
+        retries: 1,
         signal: options?.signal,
       });
 

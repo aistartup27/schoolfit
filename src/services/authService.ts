@@ -11,7 +11,7 @@ import { AuthUser } from '../types/school';
 import { storageService } from './storageService';
 
 function mapFirebaseUser(fbUser: User, lastSyncedAt?: string): AuthUser {
-  const displayName = fbUser.displayName?.trim() || fbUser.email?.split('@')[0] || '스쿨핏 사용자';
+  const displayName = fbUser.displayName?.trim() || fbUser.email?.split('@')[0] || '스쿨데이 사용자';
   return {
     uid: fbUser.uid,
     displayName,
@@ -40,9 +40,11 @@ export function describeGoogleAuthError(error: unknown): {
     return { message: '구글 로그인이 취소되었어요', isCancelled: true };
   }
   if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
     return {
-      message:
-        '현재 주소에서는 구글 로그인을 사용할 수 없어요. 아이디·4자리 비밀번호로 로그인하거나 로그인 없이 바로 이용해 주세요.',
+      message: host
+        ? `Firebase 승인 도메인에 "${host}" 등록이 필요해요. 등록 전에는 아이디·4자리 비밀번호 로그인을 이용해 주세요.`
+        : '현재 주소에서는 구글 로그인을 사용할 수 없어요. 아이디·4자리 비밀번호로 로그인해 주세요.',
       suggestCustomAuth: true,
     };
   }
