@@ -9,7 +9,6 @@ import {
   TodoItem,
   UserProfile,
 } from '../types/school';
-import { getDefaultCustomDDays, getDefaultTodos } from '../data/fallbackData';
 
 const KEYS = {
   PROFILE: 'schoolfit_profile_v1',
@@ -83,26 +82,14 @@ export const storageService = {
   },
 
   getCustomDDays(): CustomDDay[] {
-    const saved = safeGet<CustomDDay[] | null>(KEYS.DDAYS, null);
-    if (saved === null) {
-      const defaults = getDefaultCustomDDays();
-      safeSet(KEYS.DDAYS, defaults);
-      return defaults;
-    }
-    return saved;
+    return safeGet<CustomDDay[]>(KEYS.DDAYS, []);
   },
   saveCustomDDays(items: CustomDDay[]): void {
     safeSet(KEYS.DDAYS, items);
   },
 
   getTodos(): TodoItem[] {
-    const saved = safeGet<TodoItem[] | null>(KEYS.TODOS, null);
-    if (saved === null) {
-      const defaults = getDefaultTodos();
-      safeSet(KEYS.TODOS, defaults);
-      return defaults;
-    }
-    return saved;
+    return safeGet<TodoItem[]>(KEYS.TODOS, []);
   },
   saveTodos(items: TodoItem[]): void {
     safeSet(KEYS.TODOS, items);

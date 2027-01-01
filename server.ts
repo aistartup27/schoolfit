@@ -4235,6 +4235,60 @@ async function createApp() {
     }
   });
 
+  // 2a-3. Safe Inline File Preview Proxy for School Notice Attachments (PDF / Images)
+  app.get('/api/neis/file-proxy', async (req, res) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim().slice(0, 500) : '';
+      const rawName = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 120) : '';
+      const safeUrl = validateSchoolHomepageUrl(rawUrl);
+      if (!safeUrl) {
+        return res.status(400).json({ error: 'INVALID_FILE_URL' });
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const upstream = await fetch(safeUrl.href, {
+          headers: SCHOOL_BROWSER_HEADERS,
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+        if (!upstream.ok || !validateSchoolHomepageUrl(upstream.url)) {
+          return res.status(502).json({ error: 'FILE_FETCH_FAILED' });
+        }
+
+        const contentLength = Number(upstream.headers.get('content-length') || 0);
+        if (contentLength > 15 * 1024 * 1024) {
+          return res.status(413).json({ error: 'FILE_TOO_LARGE' });
+        }
+
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        if (buf.length > 15 * 1024 * 1024) {
+          return res.status(413).json({ error: 'FILE_TOO_LARGE' });
+        }
+
+        const lowerName = (rawName || safeUrl.pathname).toLowerCase();
+        let contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+        if (contentType.includes('octet-stream') || contentType.includes('text/plain')) {
+          if (lowerName.endsWith('.pdf')) contentType = 'application/pdf';
+          else if (lowerName.endsWith('.png')) contentType = 'image/png';
+          else if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) contentType = 'image/jpeg';
+          else if (lowerName.endsWith('.webp')) contentType = 'image/webp';
+          else if (lowerName.endsWith('.gif')) contentType = 'image/gif';
+        }
+
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('Cache-Control', 'public, max-age=600');
+        return res.send(buf);
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      return res.status(502).json({ error: 'FILE_PREVIEW_FAILED' });
+    }
+  });
+
   // 2b. Approximate IP-based Location Fallback (singleflight cached per IP, dual provider fallback)
   app.get('/api/location/approx', async (req, res) => {
     try {

@@ -59,15 +59,6 @@ const WEEKDAY_SHORT: Record<number, string> = {
   5: '금',
 };
 
-const SUBJECT_PREP_HINTS: Array<{ match: RegExp; tip: string }> = [
-  { match: /체육|스포츠|운동/, tip: '체육복 · 운동화' },
-  { match: /미술|조형/, tip: '미술 도구 · 스케치북' },
-  { match: /음악|합창/, tip: '음악 교재 · 악기' },
-  { match: /수영/, tip: '수영복 · 수모 · 수건' },
-  { match: /실험|과학|물리|화학|생명/, tip: '실험복 · 과학 노트' },
-  { match: /정보|코딩|컴퓨터/, tip: '실습 파일 · 필기도구' },
-];
-
 export const HomeView: React.FC<HomeViewProps> = ({
   profile,
   todayMeals,
@@ -161,9 +152,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const tomorrowPrepItems = useMemo(() => {
     const nextPeriods = timetable?.days[nextSchoolWeekday] ?? [];
     const items: Array<{ key: string; period?: number; subject: string; label: string; isTodo?: boolean; todoId?: string }> = [];
-    const seenHints = new Set<string>();
 
-    // 1) Incomplete todos matching tomorrow's subjects or due tomorrow
+    // 1) User-added incomplete todos matching tomorrow's subjects or due tomorrow
     const nextSubjects = new Set(nextPeriods.map((c) => c.subject.trim()));
     todos
       .filter((t) => !t.completed && calculateDDay(t.dueDate) >= 0)
@@ -185,7 +175,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         }
       });
 
-    // 2) Custom memos & smart subject prep hints from tomorrow's timetable
+    // 2) User-written custom timetable memos for tomorrow
     nextPeriods.forEach((cell) => {
       if (cell.memo) {
         items.push({
@@ -194,17 +184,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           subject: cell.subject,
           label: cell.memo,
         });
-      }
-      for (const hint of SUBJECT_PREP_HINTS) {
-        if (hint.match.test(cell.subject) && !seenHints.has(hint.tip)) {
-          seenHints.add(hint.tip);
-          items.push({
-            key: `hint-${cell.period}-${hint.tip}`,
-            period: cell.period,
-            subject: cell.subject,
-            label: hint.tip,
-          });
-        }
       }
     });
 
@@ -589,9 +568,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
 
               {tomorrowPrepItems.length === 0 ? (
-                <p className="py-1 text-[13.5px] text-[#8B95A1] leading-relaxed">
-                  특별히 챙길 준비물이 없어요. 교과서와 필기도구만 챙기면 돼요!
-                </p>
+                <div className="py-1 flex items-center justify-between gap-3">
+                  <p className="text-[13.5px] text-[#8B95A1]">
+                    등록된 준비물이 없어요
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('tools', 'todo')}
+                    className="text-[12.5px] font-bold text-[#3182F6] shrink-0"
+                  >
+                    + 추가하기
+                  </button>
+                </div>
               ) : (
                 <ul className="space-y-2.5">
                   {tomorrowPrepItems.map((item) => (

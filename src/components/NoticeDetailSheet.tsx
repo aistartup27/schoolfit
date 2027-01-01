@@ -3,15 +3,28 @@ import {
   Bookmark,
   CalendarClock,
   CheckCircle2,
+  Download,
   ExternalLink,
+  Eye,
+  FileText,
   Loader2,
   Paperclip,
   PlusCircle,
+  X,
 } from 'lucide-react';
-import { NoticeDetailContent, NoticeItem } from '../types/school';
+import { NoticeAttachment, NoticeDetailContent, NoticeItem } from '../types/school';
 import { schoolService } from '../services/schoolService';
 import { BottomSheet } from './BottomSheet';
 import { calculateDDay, formatDDayLabel, formatFullDate, formatShortDate } from '../utils/dateUtils';
+
+function detectFileKind(file: NoticeAttachment): 'pdf' | 'image' | 'office' | 'hwp' | 'other' {
+  const target = `${file.name} ${file.url}`.toLowerCase();
+  if (/\.pdf(?:\b|$|\?)/.test(target)) return 'pdf';
+  if (/\.(?:png|jpe?g|gif|webp|bmp)(?:\b|$|\?)/.test(target)) return 'image';
+  if (/\.(?:docx?|xlsx?|pptx?)(?:\b|$|\?)/.test(target)) return 'office';
+  if (/\.hwpx?(?:\b|$|\?)/.test(target)) return 'hwp';
+  return 'other';
+}
 
 interface NoticeDetailSheetProps {
   notice: NoticeItem | null;
@@ -30,8 +43,10 @@ export const NoticeDetailSheet: React.FC<NoticeDetailSheetProps> = ({
 }) => {
   const [liveDetail, setLiveDetail] = useState<NoticeDetailContent | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [previewFile, setPreviewFile] = useState<NoticeAttachment | null>(null);
 
   useEffect(() => {
+    setPreviewFile(null);
     if (!notice?.sourceUrl) {
       setLiveDetail(null);
       setLoadingDetail(false);
@@ -165,28 +180,145 @@ export const NoticeDetailSheet: React.FC<NoticeDetailSheetProps> = ({
           )}
         </div>
 
-        {/* Attachments */}
+        {/* Attachments with Inline File Preview */}
         {!loadingDetail && attachments.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#4E5968] dark:text-[#B0B8C1]">
               <Paperclip className="w-3.5 h-3.5 text-[#3182F6]" />
               <span>첨부파일 ({attachments.length})</span>
             </div>
-            <div className="space-y-1.5">
-              {attachments.map((file, idx) => (
-                <a
-                  key={`${file.url}-${idx}`}
-                  href={file.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F2F4F6] dark:bg-[#2A2A2D] hover:bg-[#E5E8EB] dark:hover:bg-[#323236] transition-colors"
-                >
-                  <span className="text-[13px] font-medium text-[#191F28] dark:text-[#F2F4F6] truncate">
-                    {file.name}
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-[#3182F6] shrink-0" />
-                </a>
-              ))}
+            <div className="space-y-2">
+              {attachments.map((file, idx) => {
+                const isPreviewing = previewFile?.url === file.url;
+                return (
+                  <div
+                    key={`${file.url}-${idx}`}
+                    className="rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <FileText className="w-4 h-4 text-[#3182F6] shrink-0" />
+                        <span className="text-[13px] font-semibold text-[#191F28] dark:text-[#F2F4F6] truncate">
+                          {file.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile(isPreviewing ? null : file)}
+                          className={`h-7 px-2.5 rounded-lg text-[11.5px] font-bold flex items-center gap-1 transition-colors ${
+                            isPreviewing
+                              ? 'bg-[#3182F6] text-white'
+                              : 'bg-white dark:bg-[#1E1E1E] text-[#3182F6] hover:bg-[#EBF3FE] dark:hover:bg-[#1B2B44]'
+                          }`}
+                        >
+                          {isPreviewing ? <X className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                          <span>{isPreviewing ? '닫기' : '미리보기'}</span>
+                        </button>
+                        <a
+                          href={file.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`${file.name} 다운로드`}
+                          className="w-7 h-7 rounded-lg bg-white dark:bg-[#1E1E1E] text-[#4E5968] dark:text-[#B0B8C1] flex items-center justify-center hover:text-[#3182F6] transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                    </div>
+
+                    {isPreviewing && (() => {
+                      const kind = detectFileKind(file);
+                      const proxyUrl = `/api/neis/file-proxy?url=${encodeURIComponent(file.url)}&name=${encodeURIComponent(file.name)}`;
+                      if (kind === 'image') {
+                        return (
+                          <div className="p-3 bg-white dark:bg-[#1A1A1D] border-t border-[#E5E8EB] dark:border-[#343438] space-y-2">
+                            <img
+                              src={proxyUrl}
+                              alt={file.name}
+                              className="w-full max-h-[380px] object-contain rounded-xl bg-[#F9FAFB] dark:bg-[#121212]"
+                            />
+                            <div className="flex justify-end">
+                              <a
+                                href={proxyUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[12px] font-bold text-[#3182F6] inline-flex items-center gap-1"
+                              >
+                                <span>새 창에서 크게 보기</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (kind === 'pdf') {
+                        return (
+                          <div className="p-2.5 bg-white dark:bg-[#1A1A1D] border-t border-[#E5E8EB] dark:border-[#343438] space-y-2">
+                            <iframe
+                              src={proxyUrl}
+                              title={file.name}
+                              className="w-full h-[380px] rounded-xl border border-[#E5E8EB] dark:border-[#343438] bg-white"
+                            />
+                            <div className="flex justify-end px-1">
+                              <a
+                                href={proxyUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[12px] font-bold text-[#3182F6] inline-flex items-center gap-1"
+                              >
+                                <span>전체 화면으로 보기</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (kind === 'office') {
+                        const viewerUrl = `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(file.url)}`;
+                        return (
+                          <div className="p-2.5 bg-white dark:bg-[#1A1A1D] border-t border-[#E5E8EB] dark:border-[#343438] space-y-2">
+                            <iframe
+                              src={viewerUrl}
+                              title={file.name}
+                              className="w-full h-[380px] rounded-xl border border-[#E5E8EB] dark:border-[#343438] bg-white"
+                            />
+                            <div className="flex justify-end px-1">
+                              <a
+                                href={file.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[12px] font-bold text-[#3182F6] inline-flex items-center gap-1"
+                              >
+                                <span>원본 파일 다운로드</span>
+                                <Download className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="p-4 bg-white dark:bg-[#1A1A1D] border-t border-[#E5E8EB] dark:border-[#343438] text-center space-y-2.5">
+                          <p className="text-[12.5px] text-[#6B7684] dark:text-[#98A2B3] leading-relaxed">
+                            {kind === 'hwp'
+                              ? '한글(HWP/HWPX) 문서는 브라우저에서 직접 미리보기가 제한돼요. 아래 버튼으로 다운로드해 바로 열 수 있어요.'
+                              : '이 파일 형식은 브라우저 내 미리보기를 지원하지 않아요. 다운로드해서 확인해 주세요.'}
+                          </p>
+                          <a
+                            href={file.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#3182F6] text-white text-[12.5px] font-bold"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>파일 다운로드</span>
+                          </a>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
