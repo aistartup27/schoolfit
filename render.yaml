@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: schoolday
+    runtime: node
+    plan: free
+    buildCommand: npm install --legacy-peer-deps && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/neis/status
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEIS_API_KEY
+        sync: false
+      - key: GOOGLE_SCRIPT_URL
+        sync: false
+      - key: GOOGLE_SCRIPT_SECRET
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true

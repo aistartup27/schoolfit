@@ -376,7 +376,7 @@ export const SchoolOnboarding: React.FC<SchoolOnboardingProps> = ({
             </button>
           ) : (
             <span className="text-[16px] font-extrabold tracking-tight text-[#3182F6]">
-              스쿨핏
+              스쿨데이
             </span>
           )}
 

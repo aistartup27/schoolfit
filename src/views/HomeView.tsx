@@ -1,10 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Backpack,
   BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Heart,
   Plus,
   Settings,
 } from 'lucide-react';
@@ -25,6 +28,7 @@ import {
   formatKoreanDate,
   getCurrentSchoolPeriod,
   getEffectiveSchoolWeekday,
+  getLiveSchoolStatus,
 } from '../utils/dateUtils';
 import { getImportantDishIndices } from '../utils/mealUtils';
 
@@ -38,6 +42,7 @@ interface HomeViewProps {
   upcomingExams: AcademicEvent[];
   todos: TodoItem[];
   userAllergies: number[];
+  favoriteFoods?: string[];
   showWebGuide: boolean;
   onOpenWebGuide: () => void;
   onOpenSchoolPicker: () => void;
@@ -54,6 +59,15 @@ const WEEKDAY_SHORT: Record<number, string> = {
   5: '금',
 };
 
+const SUBJECT_PREP_HINTS: Array<{ match: RegExp; tip: string }> = [
+  { match: /체육|스포츠|운동/, tip: '체육복 · 운동화' },
+  { match: /미술|조형/, tip: '미술 도구 · 스케치북' },
+  { match: /음악|합창/, tip: '음악 교재 · 악기' },
+  { match: /수영/, tip: '수영복 · 수모 · 수건' },
+  { match: /실험|과학|물리|화학|생명/, tip: '실험복 · 과학 노트' },
+  { match: /정보|코딩|컴퓨터/, tip: '실습 파일 · 필기도구' },
+];
+
 export const HomeView: React.FC<HomeViewProps> = ({
   profile,
   todayMeals,
@@ -64,6 +78,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   upcomingExams,
   todos,
   userAllergies,
+  favoriteFoods = [],
   showWebGuide,
   onOpenWebGuide,
   onOpenSchoolPicker,
@@ -71,6 +86,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectNotice,
   onToggleTodo,
 }) => {
+  const [nowTick, setNowTick] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
   // 마감일이 지나지 않은 필독 안내만 표시
   const activeImportant = useMemo(() => {
     const active = notices.filter(
@@ -115,9 +136,85 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return Array.from(found);
   }, [lunchMeal, userAllergies]);
 
-  const { weekday, isWeekendPreview } = getEffectiveSchoolWeekday();
-  const currentPeriod = getCurrentSchoolPeriod();
+  const { weekday, isWeekendPreview } = getEffectiveSchoolWeekday(nowTick);
+  const currentPeriod = getCurrentSchoolPeriod(nowTick);
   const todayPeriods = timetable?.days[weekday] ?? [];
+
+  const liveStatus = useMemo(
+    () => getLiveSchoolStatus(profile.school.level, todayPeriods, nowTick),
+    [profile.school.level, todayPeriods, nowTick]
+  );
+
+  // Next school day's prep briefing (Mon-Thu -> tomorrow, Fri/Sat/Sun -> Monday)
+  const nextSchoolWeekday = useMemo(() => {
+    const d = nowTick.getDay();
+    if (d >= 1 && d <= 4) return d + 1;
+    return 1;
+  }, [nowTick]);
+
+  const nextDayLabel = useMemo(() => {
+    const d = nowTick.getDay();
+    if (d >= 1 && d <= 4) return `내일(${WEEKDAY_SHORT[nextSchoolWeekday]})`;
+    return '월요일';
+  }, [nowTick, nextSchoolWeekday]);
+
+  const tomorrowPrepItems = useMemo(() => {
+    const nextPeriods = timetable?.days[nextSchoolWeekday] ?? [];
+    const items: Array<{ key: string; period?: number; subject: string; label: string; isTodo?: boolean; todoId?: string }> = [];
+    const seenHints = new Set<string>();
+
+    // 1) Incomplete todos matching tomorrow's subjects or due tomorrow
+    const nextSubjects = new Set(nextPeriods.map((c) => c.subject.trim()));
+    todos
+      .filter((t) => !t.completed && calculateDDay(t.dueDate) >= 0)
+      .forEach((t) => {
+        const diff = calculateDDay(t.dueDate);
+        const matchesSubj =
+          Boolean(t.subject) &&
+          Array.from(nextSubjects).some(
+            (s) => s.includes(t.subject) || t.subject.includes(s)
+          );
+        if (diff <= 1 || matchesSubj) {
+          items.push({
+            key: `todo-${t.id}`,
+            subject: t.subject || t.category,
+            label: t.title,
+            isTodo: true,
+            todoId: t.id,
+          });
+        }
+      });
+
+    // 2) Custom memos & smart subject prep hints from tomorrow's timetable
+    nextPeriods.forEach((cell) => {
+      if (cell.memo) {
+        items.push({
+          key: `memo-${cell.period}-${cell.subject}`,
+          period: cell.period,
+          subject: cell.subject,
+          label: cell.memo,
+        });
+      }
+      for (const hint of SUBJECT_PREP_HINTS) {
+        if (hint.match.test(cell.subject) && !seenHints.has(hint.tip)) {
+          seenHints.add(hint.tip);
+          items.push({
+            key: `hint-${cell.period}-${hint.tip}`,
+            period: cell.period,
+            subject: cell.subject,
+            label: hint.tip,
+          });
+        }
+      }
+    });
+
+    return items.slice(0, 5);
+  }, [timetable, nextSchoolWeekday, todos]);
+
+  const lowerFavorites = useMemo(
+    () => favoriteFoods.map((f) => f.trim().toLowerCase()).filter(Boolean),
+    [favoriteFoods]
+  );
 
   // 기한이 지나지 않은 미완료 할 일 우선 표시
   const activeTodos = useMemo(
@@ -211,6 +308,47 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </section>
 
+        {/* Live Class / Break / Dismissal Countdown Strip */}
+        <section className="bg-white dark:bg-[#1E1E1E] rounded-2xl px-4 py-3.5 shadow-[0_2px_12px_rgba(0,0,0,0.025)] dark:shadow-none">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
+                  liveStatus.phase === 'in_class'
+                    ? 'bg-[#EBF3FE] dark:bg-[#1B2B44] text-[#3182F6]'
+                    : liveStatus.phase === 'break' || liveStatus.phase === 'lunch'
+                      ? 'bg-[#ECFDF5] dark:bg-[#143326] text-[#059669] dark:text-[#34D399]'
+                      : 'bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[#6B7684] dark:text-[#98A2B3]'
+                }`}
+              >
+                <Clock className="w-3 h-3" />
+                {liveStatus.badge}
+              </span>
+              <p className="text-[13.5px] font-bold text-[#191F28] dark:text-[#F2F4F6] truncate tabular-nums">
+                {liveStatus.headline}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('schedule', 'timetable')}
+              className="text-[12px] font-semibold text-[#8B95A1] hover:text-[#3182F6] shrink-0"
+            >
+              시간표
+            </button>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <p className="text-[12px] text-[#8B95A1] truncate tabular-nums">{liveStatus.subline}</p>
+            {liveStatus.progressPercent > 0 && liveStatus.progressPercent < 100 && (
+              <div className="w-24 h-1.5 rounded-full bg-[#F2F4F6] dark:bg-[#2C2C2E] overflow-hidden shrink-0">
+                <div
+                  className="h-full rounded-full bg-[#3182F6] transition-all duration-500"
+                  style={{ width: `${liveStatus.progressPercent}%` }}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
         {/* Quiet 1-Line Important Notice Banner (only if active) */}
         {activeImportant && (
           <button
@@ -267,17 +405,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
                     {lunchMeal.dishes.map((dish, idx) => {
                       const hasAlert = dish.allergyCodes.some((c) => userAllergies.includes(c));
+                      const isFav = lowerFavorites.some((kw) => dish.name.toLowerCase().includes(kw));
                       const isMain = lunchMainIndices.has(idx);
                       return (
                         <div
                           key={`${dish.name}-${idx}`}
                           className="flex items-center gap-1.5 min-w-0"
                         >
+                          {isFav && (
+                            <Heart className="w-3.5 h-3.5 text-[#E11D48] shrink-0" fill="currentColor" />
+                          )}
                           <span
                             className={`text-[15px] leading-snug truncate ${
-                              isMain
-                                ? 'font-extrabold text-[#191F28] dark:text-[#F2F4F6]'
-                                : 'font-normal text-[#4E5968] dark:text-[#C5CCD4]'
+                              isFav
+                                ? 'font-extrabold text-[#E11D48] dark:text-[#FDA4AF]'
+                                : isMain
+                                  ? 'font-extrabold text-[#191F28] dark:text-[#F2F4F6]'
+                                  : 'font-normal text-[#4E5968] dark:text-[#C5CCD4]'
                             }`}
                           >
                             {dish.name}
@@ -364,66 +508,120 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </section>
           </div>
 
-          {/* Right Column on Tablet: Quiet Upcoming Tasks */}
-          <section className="md:col-span-5 bg-white dark:bg-[#1E1E1E] rounded-[28px] p-6 shadow-[0_2px_16px_rgba(0,0,0,0.03)] dark:shadow-none">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-[17px] font-extrabold text-[#191F28] dark:text-[#F2F4F6]">
-                할 일
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('more', 'todo')}
-                className="flex items-center gap-1 text-[12.5px] font-semibold text-[#3182F6] active:opacity-70 transition-opacity"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>추가</span>
-              </button>
-            </div>
+          {/* Right Column on Tablet: Quiet Upcoming Tasks + Tomorrow Prep Briefing */}
+          <div className="md:col-span-5 space-y-5">
+            <section className="bg-white dark:bg-[#1E1E1E] rounded-[28px] p-6 shadow-[0_2px_16px_rgba(0,0,0,0.03)] dark:shadow-none">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-[17px] font-extrabold text-[#191F28] dark:text-[#F2F4F6]">
+                  할 일
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('more', 'todo')}
+                  className="flex items-center gap-1 text-[12.5px] font-semibold text-[#3182F6] active:opacity-70 transition-opacity"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>추가</span>
+                </button>
+              </div>
 
-            {activeTodos.length === 0 ? (
-              <p className="py-2 text-[14px] font-medium text-[#8B95A1]">
-                남은 수행평가나 준비물이 없어요
-              </p>
-            ) : (
-              <ul className="space-y-3.5 mt-1">
-                {activeTodos.slice(0, 5).map((todo) => {
-                  const diff = calculateDDay(todo.dueDate);
-                  return (
-                    <li key={todo.id} className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => onToggleTodo(todo.id)}
-                        aria-label={`${todo.title} 완료 표시`}
-                        className="w-[22px] h-[22px] rounded-full border-[1.75px] border-[#D1D6DB] dark:border-[#48484A] flex items-center justify-center shrink-0 hover:border-[#3182F6] active:scale-90 transition-all"
-                      >
-                        {todo.completed && <Check className="w-3 h-3 text-[#3182F6]" />}
-                      </button>
-                      <p className="min-w-0 flex-1 text-[15px] font-medium text-[#191F28] dark:text-[#F2F4F6] truncate">
-                        {todo.title}
-                      </p>
-                      <span
-                        className={`text-[12.5px] font-bold tabular-nums shrink-0 ${
-                          diff <= 1 ? 'text-[#F04452]' : 'text-[#8B95A1]'
-                        }`}
-                      >
-                        {formatDDayLabel(diff)}
-                      </span>
+              {activeTodos.length === 0 ? (
+                <p className="py-2 text-[14px] font-medium text-[#8B95A1]">
+                  남은 수행평가나 준비물이 없어요
+                </p>
+              ) : (
+                <ul className="space-y-3.5 mt-1">
+                  {activeTodos.slice(0, 5).map((todo) => {
+                    const diff = calculateDDay(todo.dueDate);
+                    return (
+                      <li key={todo.id} className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => onToggleTodo(todo.id)}
+                          aria-label={`${todo.title} 완료 표시`}
+                          className="w-[22px] h-[22px] rounded-full border-[1.75px] border-[#D1D6DB] dark:border-[#48484A] flex items-center justify-center shrink-0 hover:border-[#3182F6] active:scale-90 transition-all"
+                        >
+                          {todo.completed && <Check className="w-3 h-3 text-[#3182F6]" />}
+                        </button>
+                        <p className="min-w-0 flex-1 text-[15px] font-medium text-[#191F28] dark:text-[#F2F4F6] truncate">
+                          {todo.title}
+                        </p>
+                        <span
+                          className={`text-[12.5px] font-bold tabular-nums shrink-0 ${
+                            diff <= 1 ? 'text-[#F04452]' : 'text-[#8B95A1]'
+                          }`}
+                        >
+                          {formatDDayLabel(diff)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {activeTodos.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('more', 'todo')}
+                  className="mt-4 w-full py-2.5 rounded-2xl bg-[#F6F7F9] dark:bg-[#262629] text-[13px] font-semibold text-[#6B7684] dark:text-[#98A2B3]"
+                >
+                  할 일 {activeTodos.length - 5}개 더 보기
+                </button>
+              )}
+            </section>
+
+            {/* Tomorrow Prep Briefing Card */}
+            <section className="bg-white dark:bg-[#1E1E1E] rounded-[28px] p-6 shadow-[0_2px_16px_rgba(0,0,0,0.03)] dark:shadow-none">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Backpack className="w-[18px] h-[18px] text-[#3182F6]" />
+                  <h2 className="text-[16px] font-extrabold text-[#191F28] dark:text-[#F2F4F6]">
+                    {nextDayLabel} 챙길 준비물
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('schedule', 'timetable')}
+                  className="text-[12px] font-medium text-[#8B95A1] hover:text-[#3182F6]"
+                >
+                  시간표 보기
+                </button>
+              </div>
+
+              {tomorrowPrepItems.length === 0 ? (
+                <p className="py-1 text-[13.5px] text-[#8B95A1] leading-relaxed">
+                  특별히 챙길 준비물이 없어요. 교과서와 필기도구만 챙기면 돼요!
+                </p>
+              ) : (
+                <ul className="space-y-2.5">
+                  {tomorrowPrepItems.map((item) => (
+                    <li
+                      key={item.key}
+                      className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-[#F6F7F9] dark:bg-[#262629]"
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-white dark:bg-[#1E1E1E] text-[11px] font-bold text-[#3182F6] shrink-0">
+                          {item.period ? `${item.period}교시 ${item.subject}` : item.subject}
+                        </span>
+                        <span className="text-[13.5px] font-semibold text-[#191F28] dark:text-[#F2F4F6] truncate">
+                          {item.label}
+                        </span>
+                      </div>
+                      {item.isTodo && item.todoId && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleTodo(item.todoId!)}
+                          className="text-[11.5px] font-bold text-[#3182F6] shrink-0 px-2 py-1 rounded-lg hover:bg-[#EBF3FE] dark:hover:bg-[#1B2B44]"
+                        >
+                          완료
+                        </button>
+                      )}
                     </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {activeTodos.length > 5 && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('more', 'todo')}
-                className="mt-4 w-full py-2.5 rounded-2xl bg-[#F6F7F9] dark:bg-[#262629] text-[13px] font-semibold text-[#6B7684] dark:text-[#98A2B3]"
-              >
-                할 일 {activeTodos.length - 5}개 더 보기
-              </button>
-            )}
-          </section>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
         </div>
       </div>
     </div>

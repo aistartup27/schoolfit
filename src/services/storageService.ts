@@ -1,7 +1,9 @@
 import {
   AuthUser,
   CustomDDay,
+  CustomTimetableMap,
   FontScale,
+  GradeSubject,
   PushNotificationSettings,
   ThemeMode,
   TodoItem,
@@ -19,6 +21,9 @@ const KEYS = {
   READ_NOTICES: 'schoolfit_read_notices_v1',
   BOOKMARK_NOTICES: 'schoolfit_bookmark_notices_v1',
   ALLERGIES: 'schoolfit_user_allergies_v1',
+  FAVORITE_FOODS: 'schoolfit_favorite_foods_v1',
+  CUSTOM_TIMETABLE: 'schoolfit_custom_timetable_v1',
+  GRADE_SUBJECTS: 'schoolfit_grade_subjects_v1',
   PUSH_SETTINGS: 'schoolfit_push_settings_v1',
   AUTH_USER: 'schoolfit_auth_user_v1',
 } as const;
@@ -122,6 +127,27 @@ export const storageService = {
   },
   saveUserAllergies(codes: number[]): void {
     safeSet(KEYS.ALLERGIES, codes);
+  },
+
+  getFavoriteFoods(): string[] {
+    return safeGet<string[]>(KEYS.FAVORITE_FOODS, []);
+  },
+  saveFavoriteFoods(foods: string[]): void {
+    safeSet(KEYS.FAVORITE_FOODS, foods);
+  },
+
+  getCustomTimetable(): CustomTimetableMap {
+    return safeGet<CustomTimetableMap>(KEYS.CUSTOM_TIMETABLE, {});
+  },
+  saveCustomTimetable(map: CustomTimetableMap): void {
+    safeSet(KEYS.CUSTOM_TIMETABLE, map);
+  },
+
+  getGradeSubjects(): GradeSubject[] {
+    return safeGet<GradeSubject[]>(KEYS.GRADE_SUBJECTS, []);
+  },
+  saveGradeSubjects(subjects: GradeSubject[]): void {
+    safeSet(KEYS.GRADE_SUBJECTS, subjects);
   },
 
   getPushSettings(): PushNotificationSettings {

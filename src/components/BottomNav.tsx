@@ -5,8 +5,8 @@ import {
   CalendarDays,
   ChevronDown,
   Cloud,
-  GraduationCap,
   Home,
+  LayoutGrid,
   Settings,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -25,7 +25,7 @@ interface BottomNavProps {
   onOpenSettings: () => void;
 }
 
-const NAV_ITEMS: Array<{
+const MOBILE_NAV_ITEMS: Array<{
   key: TabKey;
   label: string;
   icon: React.FC<{ className?: string; strokeWidth?: number }>;
@@ -34,7 +34,16 @@ const NAV_ITEMS: Array<{
   { key: 'meal', label: '급식', icon: UtensilsCrossed },
   { key: 'notice', label: '공지', icon: Bell },
   { key: 'schedule', label: '시간표', icon: CalendarDays },
-  { key: 'more', label: '할 일·설정', icon: Settings },
+  { key: 'tools', label: '도구', icon: LayoutGrid },
+];
+
+const SIDEBAR_NAV_ITEMS: Array<{
+  key: TabKey;
+  label: string;
+  icon: React.FC<{ className?: string; strokeWidth?: number }>;
+}> = [
+  ...MOBILE_NAV_ITEMS,
+  { key: 'more', label: '설정', icon: Settings },
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({
@@ -57,11 +66,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         className="md:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-40 bg-white/92 dark:bg-[#1E1E1E]/92 backdrop-blur-xl border-t border-[#E5E8EB] dark:border-[#2C2C2E] pb-safe"
       >
         <div className="grid grid-cols-5 h-[62px] px-1">
-          {NAV_ITEMS.map((item) => {
+          {MOBILE_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.key;
             const showNoticeCount = item.key === 'notice' && unreadImportantCount > 0;
-            const showTodoCount = item.key === 'more' && incompleteTodoCount > 0 && !isActive;
+            const showTodoCount = item.key === 'tools' && incompleteTodoCount > 0 && !isActive;
 
             return (
               <button
@@ -108,11 +117,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <div>
           {/* Brand */}
           <div className="px-2 flex items-center gap-2.5 mb-5">
-            <div className="w-8 h-8 rounded-xl bg-[#3182F6] text-white flex items-center justify-center shrink-0">
-              <GraduationCap className="w-[18px] h-[18px]" />
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="스쿨데이 아이콘"
+              className="w-8 h-8 rounded-xl object-cover shrink-0 shadow-xs"
+            />
             <span className="text-[18px] font-extrabold tracking-tight text-[#191F28] dark:text-[#F2F4F6]">
-              스쿨핏
+              스쿨데이
             </span>
           </div>
 
@@ -135,11 +146,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
           {/* Navigation Items */}
           <nav className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {SIDEBAR_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.key;
               const showNoticeCount = item.key === 'notice' && unreadImportantCount > 0;
-              const showTodoCount = item.key === 'more' && incompleteTodoCount > 0;
+              const showTodoCount = item.key === 'tools' && incompleteTodoCount > 0;
 
               return (
                 <button

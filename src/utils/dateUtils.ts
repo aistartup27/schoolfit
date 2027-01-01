@@ -101,6 +101,137 @@ export function getCurrentSchoolPeriod(now: Date = new Date()): number | null {
   return null;
 }
 
+export interface LiveSchoolStatus {
+  phase: 'before_school' | 'in_class' | 'break' | 'lunch' | 'after_school' | 'weekend';
+  badge: string;
+  headline: string;
+  subline: string;
+  progressPercent: number;
+  currentPeriod: number | null;
+}
+
+function formatRemainMinutes(totalMins: number): string {
+  const m = Math.max(0, Math.round(totalMins));
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem > 0 ? `${h}시간 ${rem}분` : `${h}시간`;
+  }
+  return `${m}분`;
+}
+
+export function getLiveSchoolStatus(
+  level: '초등학교' | '중학교' | '고등학교',
+  todayPeriods: Array<{ period: number; subject: string }>,
+  now: Date = new Date()
+): LiveSchoolStatus {
+  const day = now.getDay();
+  if (day === 0 || day === 6) {
+    const firstMon = todayPeriods[0];
+    return {
+      phase: 'weekend',
+      badge: '주말',
+      headline: firstMon ? `월요일 1교시는 ${firstMon.subject}이에요` : '즐거운 주말 보내세요',
+      subline: '미리 시간표와 준비물을 확인해 두세요',
+      progressPercent: 0,
+      currentPeriod: null,
+    };
+  }
+
+  const classMin = level === '초등학교' ? 40 : level === '중학교' ? 45 : 50;
+  const startBase = level === '초등학교' ? 9 * 60 : level === '중학교' ? 8 * 60 + 50 : 8 * 60 + 40;
+  const breakMin = 10;
+  const lunchMin = 50;
+  const maxPeriod = Math.max(
+    todayPeriods.reduce((acc, p) => Math.max(acc, p.period), 0),
+    5
+  );
+
+  // Build period intervals
+  const slots: Array<{ period: number; start: number; end: number; subject: string }> = [];
+  let cursor = startBase;
+  for (let p = 1; p <= maxPeriod; p++) {
+    const start = cursor;
+    const end = start + classMin;
+    const found = todayPeriods.find((c) => c.period === p);
+    slots.push({ period: p, start, end, subject: found?.subject || `${p}교시 수업` });
+    cursor = end + (p === 4 ? lunchMin : breakMin);
+  }
+
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const schoolStart = slots[0].start;
+  const schoolEnd = slots[slots.length - 1].end;
+  const lunchSlot = slots[3]; // after 4th period
+
+  if (mins < schoolStart) {
+    return {
+      phase: 'before_school',
+      badge: '등교 전',
+      headline: `1교시 ${slots[0].subject}까지 ${formatRemainMinutes(schoolStart - mins)}`,
+      subline: `오늘 총 ${maxPeriod}교시 · 하교까지 ${formatRemainMinutes(schoolEnd - mins)}`,
+      progressPercent: 0,
+      currentPeriod: null,
+    };
+  }
+
+  if (mins >= schoolEnd) {
+    return {
+      phase: 'after_school',
+      badge: '하교 완료',
+      headline: '오늘 정규 수업이 모두 끝났어요',
+      subline: '내일 시간표와 챙길 준비물을 미리 확인해 보세요',
+      progressPercent: 100,
+      currentPeriod: null,
+    };
+  }
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (mins >= slot.start && mins < slot.end) {
+      const remainClass = slot.end - mins;
+      const remainHome = schoolEnd - mins;
+      const pct = Math.min(100, Math.max(0, Math.round(((mins - slot.start) / classMin) * 100)));
+      const lunchNote =
+        lunchSlot && slot.period <= 4
+          ? `점심까지 ${4 - slot.period === 0 ? formatRemainMinutes(remainClass) : `${4 - slot.period}교시 남음`}`
+          : `하교까지 ${formatRemainMinutes(remainHome)}`;
+      return {
+        phase: 'in_class',
+        badge: `${slot.period}교시 진행 중`,
+        headline: `${slot.subject} · 쉬는시간까지 ${formatRemainMinutes(remainClass)}`,
+        subline: `${lunchNote} · 하교까지 ${formatRemainMinutes(remainHome)}`,
+        progressPercent: pct,
+        currentPeriod: slot.period,
+      };
+    }
+
+    const nextSlot = slots[i + 1];
+    if (nextSlot && mins >= slot.end && mins < nextSlot.start) {
+      const isLunch = slot.period === 4;
+      const totalGap = nextSlot.start - slot.end;
+      const remain = nextSlot.start - mins;
+      const pct = Math.min(100, Math.max(0, Math.round(((mins - slot.end) / totalGap) * 100)));
+      return {
+        phase: isLunch ? 'lunch' : 'break',
+        badge: isLunch ? '점심시간' : '쉬는시간',
+        headline: `${nextSlot.period}교시 ${nextSlot.subject}까지 ${formatRemainMinutes(remain)}`,
+        subline: `하교까지 ${formatRemainMinutes(schoolEnd - mins)} 남았어요`,
+        progressPercent: pct,
+        currentPeriod: null,
+      };
+    }
+  }
+
+  return {
+    phase: 'after_school',
+    badge: '방과 후',
+    headline: '오늘 정규 수업이 끝났어요',
+    subline: '내일 준비물을 확인해 보세요',
+    progressPercent: 100,
+    currentPeriod: null,
+  };
+}
+
 export function getEffectiveSchoolWeekday(now: Date = new Date()): {
   weekday: number; // 1 ~ 5
   isWeekendPreview: boolean;

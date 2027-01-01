@@ -39,11 +39,50 @@ export interface TimetableCell {
   subject: string;
   room?: string;
   teacher?: string;
+  memo?: string;
+  isCustom?: boolean;
+}
+
+export interface CustomTimetableOverride {
+  subject: string;
+  room?: string;
+  teacher?: string;
+  memo?: string;
+}
+
+/** Keyed by `${schoolCode}:${grade}:${classNum}:${day}:${period}` */
+export type CustomTimetableMap = Record<string, CustomTimetableOverride>;
+
+export interface NoticeAttachment {
+  name: string;
+  url: string;
+}
+
+export interface NoticeDetailContent {
+  bodyText: string;
+  attachments: NoticeAttachment[];
+  sourceUrl: string;
+}
+
+export interface GradeAssessmentItem {
+  id: string;
+  name: string; // e.g., 중간고사, 기말고사, 수행평가 1
+  weight: number; // 반영 비율 (%)
+  score: number | null; // 취득 점수 (미응시면 null)
+  maxScore: number; // 만점 (기본 100)
+}
+
+export interface GradeSubject {
+  id: string;
+  name: string;
+  targetScore: number; // 목표 점수 (기본 90)
+  items: GradeAssessmentItem[];
 }
 
 export interface WeeklyTimetable {
   // 1: 월, 2: 화, 3: 수, 4: 목, 5: 금
   days: Record<number, TimetableCell[]>;
+  dayHolidays?: Record<number, string>; // 공휴일·재량휴업일 등 수업 없는 날 표시
   maxPeriod: number;
   source: 'neis' | 'sample';
   isPartialWithoutKey?: boolean;
@@ -119,7 +158,7 @@ export interface PushNotificationSettings {
   todoDeadlineReminder: boolean;
 }
 
-export type TabKey = 'home' | 'meal' | 'notice' | 'schedule' | 'more';
+export type TabKey = 'home' | 'meal' | 'notice' | 'schedule' | 'tools' | 'more';
 
 export interface ServiceResult<T> {
   data: T;

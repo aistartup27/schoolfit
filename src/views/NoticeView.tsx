@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Bookmark,
   Calendar,
+  ChevronRight,
   ExternalLink,
   Globe,
   Loader2,
@@ -156,7 +157,10 @@ export const NoticeView: React.FC<NoticeViewProps> = ({
   const pinnedNotices = filteredNotices.filter((n) => n.isImportant);
   const regularNotices = filteredNotices.filter((n) => !n.isImportant);
 
-  const renderNoticeCard = (notice: NoticeItem) => {
+  const isBoilerplateSummary = (summary: string) =>
+    /공식 홈페이지 (?:공지사항|가정통신문)\s*\(\d{4}-\d{2}-\d{2}\s*등록\)/.test(summary);
+
+  const renderNoticeRow = (notice: NoticeItem) => {
     const isRead = readNoticeIds.includes(notice.id);
     const isBookmarked = bookmarkedNoticeIds.includes(notice.id);
     const deadlineDiff =
@@ -165,94 +169,112 @@ export const NoticeView: React.FC<NoticeViewProps> = ({
     // 등록된 지 일주일(7일) 미만인 새 글에만 NEW 표시 (calculateDDay(date) >= -6)
     const isWithinSevenDays = calculateDDay(notice.date) >= -6;
     const showNewBadge = !isRead && isWithinSevenDays;
+    const hasMeaningfulSummary = Boolean(notice.summary && !isBoilerplateSummary(notice.summary));
 
     return (
       <article
         key={notice.id}
-        className={`relative bg-white dark:bg-[#1E1E1E] rounded-3xl shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none overflow-hidden transition-all active:scale-[0.99] ${
-          isRead && !notice.isImportant ? 'opacity-85' : ''
+        className={`group relative flex items-center gap-2 px-4 sm:px-5 py-3.5 transition-colors hover:bg-[#F9FAFB] dark:hover:bg-[#252528] ${
+          isRead && !notice.isImportant ? 'opacity-75' : ''
         }`}
       >
-        {notice.isImportant && (
-          <div
-            aria-hidden="true"
-            className="absolute left-0 top-4 bottom-4 w-1 rounded-r-full bg-[#F04452]"
-          />
-        )}
-
-        <div className="p-5 flex items-start gap-3">
-          <button
-            type="button"
-            onClick={() => onSelectNotice(notice)}
-            className="flex-1 min-w-0 text-left"
-          >
-            <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-              {notice.isImportant && (
-                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-[#F04452] text-white text-[11px] font-bold">
-                  <Pin className="w-2.5 h-2.5" />
-                  필독
-                </span>
-              )}
+        <button
+          type="button"
+          onClick={() => onSelectNotice(notice)}
+          className="flex-1 min-w-0 text-left py-0.5"
+        >
+          {/* Top badges row */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {notice.isImportant && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#F04452] text-white text-[10.5px] font-bold leading-none">
+                <Pin className="w-2.5 h-2.5" />
+                필독
+              </span>
+            )}
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold leading-none ${
+                notice.type === '가정통신문'
+                  ? 'bg-[#EBF3FE] dark:bg-[#1B2B44] text-[#3182F6] dark:text-[#60A5FA]'
+                  : 'bg-[#F2F4F6] dark:bg-[#2C2C2E] text-[#4E5968] dark:text-[#B0B8C1]'
+              }`}
+            >
+              {notice.type}
+            </span>
+            {showDeadline && (
               <span
-                className={`font-semibold ${
-                  notice.type === '가정통신문'
-                    ? 'text-[#3182F6]'
-                    : 'text-[#4E5968] dark:text-[#B0B8C1]'
+                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold leading-none tabular-nums ${
+                  deadlineDiff <= 3
+                    ? 'bg-[#FFF0F1] dark:bg-[#3A1E21] text-[#F04452]'
+                    : 'bg-[#FFF5E5] dark:bg-[#3A2B14] text-[#D97706] dark:text-[#FFB340]'
                 }`}
               >
-                {notice.type}
+                마감 {formatDDayLabel(deadlineDiff)}
               </span>
-              {showDeadline && (
-                <>
-                  <span className="text-[#D1D6DB] dark:text-[#48484A]">·</span>
-                  <span
-                    className={`font-bold tabular-nums ${
-                      deadlineDiff <= 3 ? 'text-[#F04452]' : 'text-[#FF9500]'
-                    }`}
-                  >
-                    제출 마감 {formatDDayLabel(deadlineDiff)}
-                  </span>
-                </>
-              )}
-              {showNewBadge && (
-                <span className="text-[11px] font-bold text-[#3182F6]">· NEW</span>
-              )}
-            </div>
+            )}
+            {showNewBadge && (
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-extrabold text-[#3182F6] tracking-tight">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#3182F6]" />
+                NEW
+              </span>
+            )}
+          </div>
 
-            <h3 className="mt-2 text-[15.5px] leading-[1.42] font-bold text-[#191F28] dark:text-[#F2F4F6]">
-              {notice.title}
-            </h3>
+          {/* Title */}
+          <h3 className="mt-1.5 text-[15px] leading-[1.45] font-semibold text-[#191F28] dark:text-[#F2F4F6] group-hover:text-[#3182F6] dark:group-hover:text-[#60A5FA] transition-colors line-clamp-2">
+            {notice.title}
+          </h3>
 
-            <p className="mt-1.5 text-[13.5px] leading-[1.5] text-[#4E5968] dark:text-[#B0B8C1] line-clamp-2">
+          {/* Only show summary when it carries real extra info */}
+          {hasMeaningfulSummary && (
+            <p className="mt-1 text-[13px] leading-[1.45] text-[#6B7684] dark:text-[#98A2B3] line-clamp-1">
               {notice.summary}
             </p>
+          )}
 
-            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px] text-[#8B95A1] tabular-nums">
-              <span>{notice.author}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-semibold text-[#4E5968] dark:text-[#B0B8C1]">
-                {formatFullDate(notice.date)}
-              </span>
-              {showDeadline && notice.deadline && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>제출 마감 {formatShortDate(notice.deadline)}</span>
-                </>
-              )}
-            </div>
-          </button>
+          {/* Compact metadata row */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-[#8B95A1] tabular-nums">
+            <span>{formatFullDate(notice.date)}</span>
+            {notice.author && (
+              <>
+                <span aria-hidden="true" className="text-[#D1D6DB] dark:text-[#48484A]">
+                  ·
+                </span>
+                <span>{notice.author}</span>
+              </>
+            )}
+            {showDeadline && notice.deadline && (
+              <>
+                <span aria-hidden="true" className="text-[#D1D6DB] dark:text-[#48484A]">
+                  ·
+                </span>
+                <span className="text-[#6B7684] dark:text-[#98A2B3]">
+                  제출 {formatShortDate(notice.deadline)}까지
+                </span>
+              </>
+            )}
+          </div>
+        </button>
 
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => onToggleBookmark(notice.id)}
             aria-label={isBookmarked ? '북마크 해제' : '북마크 저장'}
-            className={`min-w-[38px] min-h-[38px] -mr-1.5 -mt-1 rounded-xl flex items-center justify-center transition-colors ${
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
               isBookmarked
-                ? 'text-[#FF9500]'
-                : 'text-[#B0B8C1] dark:text-[#555558] hover:text-[#6B7684]'
+                ? 'text-[#FF9500] bg-[#FFF5E5]/70 dark:bg-[#3A2B14]/60'
+                : 'text-[#C5CCD4] dark:text-[#555558] hover:text-[#6B7684] hover:bg-[#F2F4F6] dark:hover:bg-[#2C2C2E]'
             }`}
           >
-            <Bookmark className="w-[18px] h-[18px]" fill={isBookmarked ? 'currentColor' : 'none'} />
+            <Bookmark className="w-[17px] h-[17px]" fill={isBookmarked ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectNotice(notice)}
+            aria-label="공지 상세 보기"
+            className="hidden sm:flex w-7 h-9 items-center justify-center text-[#C5CCD4] dark:text-[#555558] group-hover:text-[#3182F6] transition-colors"
+          >
+            <ChevronRight className="w-4 h-4" />
           </button>
         </div>
       </article>
@@ -485,62 +507,91 @@ export const NoticeView: React.FC<NoticeViewProps> = ({
         ) : filteredNotices.length === 0 ? (
           <div className="bg-white dark:bg-[#1E1E1E] rounded-3xl p-10 text-center">
             <p className="text-[15px] font-bold text-[#4E5968] dark:text-[#B0B8C1]">
-              선택한 기간에 등록된 공지가 없어요
+              {noticesSource === 'unavailable'
+                ? `${schoolName} 공식 공지사항을 불러오지 못했어요`
+                : '선택한 기간에 등록된 공지가 없어요'}
             </p>
             <p className="mt-1.5 text-[13px] text-[#8B95A1] leading-relaxed">
-              {noticeMeta.latestDate
-                ? `가장 최근 공지는 ${formatFullDate(noticeMeta.latestDate)}에 등록되었어요. 기간을 넓혀서 확인해 보세요.`
-                : '조회 기간을 최근 3개월~1년으로 넓히거나 검색어를 지워 보세요.'}
+              {noticesSource === 'unavailable'
+                ? '학교 홈페이지 접속이 지연되거나 게시판 구조가 달라 자동 연동이 제한되었어요. 홈페이지 주소를 직접 입력하거나 공식 홈페이지에서 바로 확인해 보세요.'
+                : noticeMeta.latestDate
+                  ? `가장 최근 공지는 ${formatFullDate(noticeMeta.latestDate)}에 등록되었어요. 기간을 넓혀서 확인해 보세요.`
+                  : '조회 기간을 최근 3개월~1년으로 넓히거나 검색어를 지워 보세요.'}
             </p>
-            <div className="mt-4 flex items-center justify-center gap-2">
-              {noticePeriod.preset !== '3m' && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPreset('3m')}
-                  className="h-9 px-4 rounded-xl bg-[#EBF3FE] dark:bg-[#1B2B44] text-[13px] font-bold text-[#3182F6] active:scale-95 transition-transform"
-                >
-                  최근 3개월 보기
-                </button>
-              )}
-              {noticePeriod.preset !== '1y' && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPreset('1y')}
-                  className="h-9 px-4 rounded-xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[13px] font-semibold text-[#4E5968] dark:text-[#C5CCD4] active:scale-95 transition-transform"
-                >
-                  최근 1년 보기
-                </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {noticesSource === 'unavailable' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onRefreshNotices}
+                    className="h-9 px-4 rounded-xl bg-[#EBF3FE] dark:bg-[#1B2B44] text-[13px] font-bold text-[#3182F6] active:scale-95 transition-transform"
+                  >
+                    다시 시도
+                  </button>
+                  {noticeMeta.homepageUrl && (
+                    <a
+                      href={noticeMeta.homepageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-9 px-4 rounded-xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[13px] font-semibold text-[#4E5968] dark:text-[#C5CCD4] inline-flex items-center gap-1"
+                    >
+                      <span>학교 홈페이지 열기</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </>
+              ) : (
+                <>
+                  {noticePeriod.preset !== '3m' && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPreset('3m')}
+                      className="h-9 px-4 rounded-xl bg-[#EBF3FE] dark:bg-[#1B2B44] text-[13px] font-bold text-[#3182F6] active:scale-95 transition-transform"
+                    >
+                      최근 3개월 보기
+                    </button>
+                  )}
+                  {noticePeriod.preset !== '1y' && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPreset('1y')}
+                      className="h-9 px-4 rounded-xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[13px] font-semibold text-[#4E5968] dark:text-[#C5CCD4] active:scale-95 transition-transform"
+                    >
+                      최근 1년 보기
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
         ) : (
           <>
             {pinnedNotices.length > 0 && (
-              <div className="space-y-3">
-                <div className="px-1 flex items-center justify-between">
-                  <span className="text-[12.5px] font-bold text-[#F04452]">
-                    상단 고정 필독 안내 ({pinnedNotices.length})
+              <section className="space-y-2">
+                <div className="px-1.5 flex items-center justify-between">
+                  <span className="text-[12.5px] font-bold text-[#F04452] flex items-center gap-1">
+                    <Pin className="w-3.5 h-3.5" />
+                    상단 고정 필독 ({pinnedNotices.length})
                   </span>
                 </div>
-                <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-3.5">
-                  {pinnedNotices.map(renderNoticeCard)}
+                <div className="bg-white dark:bg-[#1E1E1E] rounded-3xl shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none overflow-hidden divide-y divide-[#F2F4F6] dark:divide-[#2A2A2D] ring-1 ring-[#F04452]/15">
+                  {pinnedNotices.map(renderNoticeRow)}
                 </div>
-              </div>
+              </section>
             )}
 
             {regularNotices.length > 0 && (
-              <div className="space-y-3 pt-1">
-                {pinnedNotices.length > 0 && (
-                  <div className="px-1 pt-1">
-                    <span className="text-[12.5px] font-semibold text-[#6B7684] dark:text-[#98A2B3]">
-                      기간 내 소식 ({regularNotices.length})
-                    </span>
-                  </div>
-                )}
-                <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-3.5">
-                  {regularNotices.map(renderNoticeCard)}
+              <section className="space-y-2">
+                <div className="px-1.5 flex items-center justify-between">
+                  <span className="text-[12.5px] font-semibold text-[#6B7684] dark:text-[#98A2B3]">
+                    최근 소식 ({regularNotices.length})
+                  </span>
+                  <span className="text-[11.5px] text-[#8B95A1]">최신순</span>
                 </div>
-              </div>
+                <div className="bg-white dark:bg-[#1E1E1E] rounded-3xl shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none overflow-hidden divide-y divide-[#F2F4F6] dark:divide-[#2A2A2D]">
+                  {regularNotices.map(renderNoticeRow)}
+                </div>
+              </section>
             )}
           </>
         )}

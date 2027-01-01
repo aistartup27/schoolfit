@@ -5,11 +5,15 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Heart,
   Info,
+  Plus,
+  Share2,
   ShieldAlert,
   Sunrise,
   Sun,
   Moon,
+  X,
 } from 'lucide-react';
 import { MealInfo, SchoolInfo } from '../types/school';
 import { schoolService } from '../services/schoolService';
@@ -24,21 +28,41 @@ import {
 import { BottomSheet } from '../components/BottomSheet';
 import { StaleDataBadge } from '../components/StaleDataBadge';
 import { getImportantDishIndices } from '../utils/mealUtils';
+import { exportMealShareCard } from '../utils/shareCardUtils';
+
+const QUICK_FAVORITE_FOODS = [
+  '돈까스',
+  '치킨',
+  '떡볶이',
+  '마라탕',
+  '제육',
+  '피자',
+  '파스타',
+  '스테이크',
+  '닭강정',
+  '초코',
+];
 
 interface MealViewProps {
   school: SchoolInfo;
   userAllergies: number[];
+  favoriteFoods?: string[];
   customHomepageUrl?: string;
   cacheVersion?: number;
   onSaveUserAllergies: (codes: number[]) => void;
+  onSaveFavoriteFoods?: (foods: string[]) => void;
+  onShowToast?: (message: string) => void;
 }
 
 export const MealView: React.FC<MealViewProps> = ({
   school,
   userAllergies,
+  favoriteFoods = [],
   customHomepageUrl = '',
   cacheVersion = 0,
   onSaveUserAllergies,
+  onSaveFavoriteFoods,
+  onShowToast,
 }) => {
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const selectedYear = selectedDate.getFullYear();
@@ -65,6 +89,51 @@ export const MealView: React.FC<MealViewProps> = ({
   const [reloadTick, setReloadTick] = useState<number>(0);
   const [expandedDetailCode, setExpandedDetailCode] = useState<string | null>(null);
   const [allergySheetOpen, setAllergySheetOpen] = useState(false);
+  const [favoriteSheetOpen, setFavoriteSheetOpen] = useState(false);
+  const [favoriteInput, setFavoriteInput] = useState('');
+  const [sharingMealCode, setSharingMealCode] = useState<string | null>(null);
+
+  const lowerFavorites = favoriteFoods.map((f) => f.trim().toLowerCase()).filter(Boolean);
+  const isFavoriteDish = (name: string) =>
+    lowerFavorites.some((kw) => name.toLowerCase().includes(kw));
+
+  const toggleFavoriteFood = (word: string) => {
+    const clean = word.trim();
+    if (!clean || !onSaveFavoriteFoods) return;
+    if (favoriteFoods.includes(clean)) {
+      onSaveFavoriteFoods(favoriteFoods.filter((f) => f !== clean));
+    } else if (favoriteFoods.length < 12) {
+      onSaveFavoriteFoods([...favoriteFoods, clean]);
+    }
+  };
+
+  const handleAddFavoriteInput = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = favoriteInput.trim();
+    if (!clean || !onSaveFavoriteFoods) return;
+    if (!favoriteFoods.includes(clean)) {
+      onSaveFavoriteFoods([...favoriteFoods, clean].slice(0, 12));
+    }
+    setFavoriteInput('');
+  };
+
+  const handleShareMeal = async (meal: MealInfo) => {
+    if (sharingMealCode) return;
+    setSharingMealCode(meal.mealCode);
+    try {
+      const mode = await exportMealShareCard(
+        school.schoolName,
+        formatKoreanDate(selectedDate),
+        meal,
+        favoriteFoods
+      );
+      onShowToast?.(mode === 'shared' ? '급식 카드를 공유했어요' : '급식 이미지 카드를 저장했어요');
+    } catch {
+      onShowToast?.('이미지 저장 중 오류가 발생했어요');
+    } finally {
+      setSharingMealCode(null);
+    }
+  };
 
   const touchStartX = useRef<number | null>(null);
   const todayStr = toDateString(new Date());
@@ -192,20 +261,36 @@ export const MealView: React.FC<MealViewProps> = ({
               )}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setAllergySheetOpen(true)}
-            className={`min-h-[38px] px-3 rounded-xl text-[12.5px] font-semibold flex items-center gap-1.5 active:scale-95 transition-all ${
-              userAllergies.length > 0
-                ? 'bg-[#FFF5E5] dark:bg-[#352815] text-[#CC7700] dark:text-[#FFB340]'
-                : 'bg-white dark:bg-[#1E1E1E] text-[#4E5968] dark:text-[#B0B8C1] shadow-xs dark:shadow-none'
-            }`}
-          >
-            <ShieldAlert className="w-4 h-4" />
-            <span>
-              알레르기{userAllergies.length > 0 ? ` ${userAllergies.length}` : ' 설정'}
-            </span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onSaveFavoriteFoods && (
+              <button
+                type="button"
+                onClick={() => setFavoriteSheetOpen(true)}
+                className={`min-h-[38px] px-3 rounded-xl text-[12.5px] font-semibold flex items-center gap-1.5 active:scale-95 transition-all ${
+                  favoriteFoods.length > 0
+                    ? 'bg-[#FFF0F3] dark:bg-[#381B22] text-[#E11D48] dark:text-[#FDA4AF]'
+                    : 'bg-white dark:bg-[#1E1E1E] text-[#4E5968] dark:text-[#B0B8C1] shadow-xs dark:shadow-none'
+                }`}
+              >
+                <Heart className="w-3.5 h-3.5" fill={favoriteFoods.length > 0 ? 'currentColor' : 'none'} />
+                <span>최애{favoriteFoods.length > 0 ? ` ${favoriteFoods.length}` : ''}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAllergySheetOpen(true)}
+              className={`min-h-[38px] px-3 rounded-xl text-[12.5px] font-semibold flex items-center gap-1.5 active:scale-95 transition-all ${
+                userAllergies.length > 0
+                  ? 'bg-[#FFF5E5] dark:bg-[#352815] text-[#CC7700] dark:text-[#FFB340]'
+                  : 'bg-white dark:bg-[#1E1E1E] text-[#4E5968] dark:text-[#B0B8C1] shadow-xs dark:shadow-none'
+              }`}
+            >
+              <ShieldAlert className="w-4 h-4" />
+              <span>
+                알레르기{userAllergies.length > 0 ? ` ${userAllergies.length}` : ' 설정'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Date Controls & Weekly Strip */}
@@ -251,12 +336,17 @@ export const MealView: React.FC<MealViewProps> = ({
               const isSelected = dStr === selectedStr;
               const isToday = dStr === todayStr;
               const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+              const hasFavOnDay =
+                lowerFavorites.length > 0 &&
+                monthMeals.some(
+                  (m) => m.date === dStr && m.dishes.some((dish) => isFavoriteDish(dish.name))
+                );
               return (
                 <button
                   key={dStr}
                   type="button"
                   onClick={() => setSelectedDate(d)}
-                  className={`py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
+                  className={`relative py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
                     isSelected
                       ? 'bg-[#3182F6] text-white shadow-sm shadow-[#3182F6]/30'
                       : isToday
@@ -276,6 +366,14 @@ export const MealView: React.FC<MealViewProps> = ({
                     {getKoreanDayName(d)}
                   </span>
                   <span className="text-[14px] font-bold tabular-nums">{d.getDate()}</span>
+                  {hasFavOnDay && (
+                    <span
+                      aria-label="최애 메뉴 있는 날"
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isSelected ? 'bg-white' : 'bg-[#F43F5E]'
+                      }`}
+                    />
+                  )}
                 </button>
               );
             })}
@@ -396,11 +494,23 @@ export const MealView: React.FC<MealViewProps> = ({
                       {meal.mealType}
                     </h2>
                   </div>
-                  {meal.calories && (
-                    <span className="text-[13.5px] font-bold text-[#3182F6] tabular-nums">
-                      {meal.calories}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {meal.calories && (
+                      <span className="text-[13.5px] font-bold text-[#3182F6] tabular-nums">
+                        {meal.calories}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleShareMeal(meal)}
+                      disabled={sharingMealCode === meal.mealCode}
+                      aria-label="급식 이미지 카드 저장"
+                      className="h-8 px-2.5 rounded-xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[12px] font-semibold text-[#4E5968] dark:text-[#B0B8C1] flex items-center gap-1 active:scale-95 transition-transform disabled:opacity-50"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-[#3182F6]" />
+                      <span>공유</span>
+                    </button>
+                  </div>
                 </div>
 
                 {matchedUserAllergies.length > 0 && (
@@ -422,20 +532,29 @@ export const MealView: React.FC<MealViewProps> = ({
                         const hasDanger = dish.allergyCodes.some((c) =>
                           userAllergies.includes(c)
                         );
+                        const isFav = isFavoriteDish(dish.name);
                         const isMain = mainDishIndices.has(idx);
                         return (
                           <li
                             key={`${dish.name}-${idx}`}
                             className="flex items-start justify-between gap-3"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {isFav && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FFF0F3] dark:bg-[#381B22] text-[#E11D48] dark:text-[#FDA4AF] text-[10.5px] font-bold shrink-0">
+                                  <Heart className="w-2.5 h-2.5" fill="currentColor" />
+                                  최애
+                                </span>
+                              )}
                               <span
                                 className={`text-[15px] leading-snug ${
                                   hasDanger
                                     ? 'font-extrabold text-[#C66900] dark:text-[#FFB340]'
-                                    : isMain
-                                      ? 'font-extrabold text-[#191F28] dark:text-[#F2F4F6]'
-                                      : 'font-normal text-[#4E5968] dark:text-[#C5CCD4]'
+                                    : isFav
+                                      ? 'font-extrabold text-[#E11D48] dark:text-[#FDA4AF]'
+                                      : isMain
+                                        ? 'font-extrabold text-[#191F28] dark:text-[#F2F4F6]'
+                                        : 'font-normal text-[#4E5968] dark:text-[#C5CCD4]'
                                 }`}
                               >
                                 {dish.name}
@@ -518,6 +637,86 @@ export const MealView: React.FC<MealViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Personal Favorite Foods Sheet */}
+      <BottomSheet
+        open={favoriteSheetOpen}
+        onClose={() => setFavoriteSheetOpen(false)}
+        title="내 최애 급식 메뉴 설정"
+        footer={
+          <button
+            type="button"
+            onClick={() => setFavoriteSheetOpen(false)}
+            className="w-full h-[48px] rounded-2xl bg-[#3182F6] text-white text-[15px] font-bold"
+          >
+            설정 완료 ({favoriteFoods.length}개)
+          </button>
+        }
+      >
+        <p className="text-[13.5px] text-[#6B7684] dark:text-[#98A2B3] mb-3.5">
+          좋아하는 메뉴 키워드를 등록해 두면 주간 달력과 식단표에서 자동으로 표시해 드려요.
+        </p>
+
+        <form onSubmit={handleAddFavoriteInput} className="flex gap-2 mb-4">
+          <input
+            type="text"
+            value={favoriteInput}
+            onChange={(e) => setFavoriteInput(e.target.value)}
+            placeholder="예: 돈까스, 떡볶이, 마라탕"
+            maxLength={15}
+            className="flex-1 h-[44px] px-3.5 rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[14px] text-[#191F28] dark:text-[#F2F4F6] placeholder:text-[#8B95A1] focus:outline-none focus:ring-2 focus:ring-[#3182F6]"
+          />
+          <button
+            type="submit"
+            className="h-[44px] px-4 rounded-2xl bg-[#3182F6] text-white text-[13.5px] font-bold flex items-center gap-1 active:scale-95 transition-transform"
+          >
+            <Plus className="w-4 h-4" />
+            <span>추가</span>
+          </button>
+        </form>
+
+        {favoriteFoods.length > 0 && (
+          <div className="mb-4">
+            <p className="text-[12px] font-semibold text-[#8B95A1] mb-2">등록된 최애 메뉴</p>
+            <div className="flex flex-wrap gap-1.5">
+              {favoriteFoods.map((food) => (
+                <button
+                  key={food}
+                  type="button"
+                  onClick={() => toggleFavoriteFood(food)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF0F3] dark:bg-[#381B22] text-[#E11D48] dark:text-[#FDA4AF] text-[13px] font-bold"
+                >
+                  <span>{food}</span>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <p className="text-[12px] font-semibold text-[#8B95A1] mb-2">인기 메뉴 빠른 선택</p>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_FAVORITE_FOODS.map((food) => {
+              const selected = favoriteFoods.includes(food);
+              return (
+                <button
+                  key={food}
+                  type="button"
+                  onClick={() => toggleFavoriteFood(food)}
+                  className={`px-3 py-1.5 rounded-full text-[13px] font-semibold transition-all active:scale-95 ${
+                    selected
+                      ? 'bg-[#E11D48] text-white'
+                      : 'bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[#4E5968] dark:text-[#C5CCD4]'
+                  }`}
+                >
+                  {selected ? `♥ ${food}` : `+ ${food}`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </BottomSheet>
 
       {/* Personal Allergy Selector Sheet */}
       <BottomSheet

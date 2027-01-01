@@ -26,7 +26,7 @@ const GUIDE_SLIDES = [
     badge: '1 / 3 · 처음 사용 가이드',
     title: '학교만 고르면 급식·시간표가 바로 떠요',
     image: '/src/assets/images/guide_school_setup_1798725032814.jpg',
-    imageAlt: '스쿨핏 학교 선택과 급식 및 시간표 화면 안내 이미지',
+    imageAlt: '스쿨데이 학교 선택과 급식 및 시간표 화면 안내 이미지',
     description:
       '내 주변 학교를 자동으로 찾거나 이름으로 검색해 학년·반만 선택하면 매일 급식(중요 메뉴 굵게 강조), 실시간 시간표, 시험 D-Day가 자동으로 정리돼요.',
     tips: [
@@ -39,9 +39,9 @@ const GUIDE_SLIDES = [
     badge: '2 / 3 · 홈 화면 앱 설치',
     title: '웹에서 바로 홈 화면 앱으로 설치해요',
     image: '/src/assets/images/guide_install_app_1798725033952.jpg',
-    imageAlt: '안드로이드와 아이폰 홈 화면에 스쿨핏 앱을 추가하는 안내 이미지',
+    imageAlt: '안드로이드와 아이폰 홈 화면에 스쿨데이 앱을 추가하는 안내 이미지',
     description:
-      '스토어에 가지 않아도 안드로이드와 아이폰 모두 홈 화면에 스쿨핏 아이콘을 설치해 일반 앱처럼 전체 화면으로 빠르게 실행할 수 있어요.',
+      '스토어에 가지 않아도 안드로이드와 아이폰 모두 홈 화면에 스쿨데이 아이콘을 설치해 일반 앱처럼 전체 화면으로 빠르게 실행할 수 있어요.',
     tips: [],
   },
   {
@@ -49,11 +49,11 @@ const GUIDE_SLIDES = [
     badge: '3 / 3 · 홈 화면 위젯 & 바로가기',
     title: '설치 후 위젯 모드와 바로가기를 써보세요',
     image: '/src/assets/images/guide_home_widget_1798725036867.jpg',
-    imageAlt: '급식과 시간표, 시험 D-Day가 보이는 스쿨핏 홈 화면 위젯 안내 이미지',
+    imageAlt: '급식과 시간표, 시험 D-Day가 보이는 스쿨데이 홈 화면 위젯 안내 이미지',
     description:
       '앱을 홈 화면에 설치하면 아이콘을 길게 눌러 급식·시간표·위젯 모드로 바로 이동할 수 있고, 설치 완료 후에는 이 안내 메뉴가 자동으로 사라져요.',
     tips: [
-      'Android: 설치된 스쿨핏 아이콘을 길게 누르면 급식·시간표·위젯 바로가기가 나타나요',
+      'Android: 설치된 스쿨데이 아이콘을 길게 누르면 급식·시간표·위젯 바로가기가 나타나요',
       'iOS / Android 공통: 위젯 모드를 열어 오늘 급식과 시간표를 한 화면에 띄워둘 수 있어요',
     ],
   },
@@ -107,7 +107,7 @@ export const FirstTimeGuideSheet: React.FC<FirstTimeGuideSheetProps> = ({
               onClick={onClose}
               className="flex-1 h-[48px] rounded-2xl bg-[#3182F6] hover:bg-[#1B64DA] text-white text-[15px] font-bold active:scale-[0.98] transition-all"
             >
-              스쿨핏 시작하기
+              스쿨데이 시작하기
             </button>
           ) : (
             <button

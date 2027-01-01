@@ -1010,6 +1010,19 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&middot;/gi, '·')
+    .replace(/&lsquo;/gi, '‘')
+    .replace(/&rsquo;/gi, '’')
+    .replace(/&ldquo;/gi, '“')
+    .replace(/&rdquo;/gi, '”')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&hellip;/gi, '…')
+    .replace(/&bull;/gi, '•')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 32 && code <= 65535 ? String.fromCharCode(code) : '';
+    })
     .replace(/&#(\d+);/g, (_m, n) => {
       const code = Number(n);
       return Number.isFinite(code) && code >= 32 && code <= 65535 ? String.fromCharCode(code) : '';
@@ -1020,13 +1033,26 @@ function decodeHtmlEntities(input: string): string {
 }
 
 function normalizeKoreanNoticeDate(raw: string): string | null {
-  const m = raw.match(/(20[1-3]\d)[.\-/](\d{1,2})[.\-/](\d{1,2})/);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const m4 = raw.match(/(20[1-3]\d)[.\-/](\d{1,2})[.\-/](\d{1,2})/);
+  if (m4) {
+    const y = Number(m4[1]);
+    const mo = Number(m4[2]);
+    const d = Number(m4[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  // Support 2-digit year format used by provincial school CMSes (e.g. "26.12.30" on school.cbe.go.kr)
+  const m2 = raw.match(/(?:^|[^\d])([1-3]\d)[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[^\d]|$)/);
+  if (m2) {
+    const y = 2000 + Number(m2[1]);
+    const mo = Number(m2[2]);
+    const d = Number(m2[3]);
+    if (y >= 2015 && y <= 2039 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  return null;
 }
 
 function detectSubmissionAndDeadline(
@@ -1553,17 +1579,51 @@ async function resolveSchoolHomepageUrl(
   const discovered = discoveredHomepagesCache.get(cleanKeyName);
   if (discovered) return discovered;
 
-  // Try official NEIS HMPG_ADRES when reachable
+  // Try official NEIS HMPG_ADRES when reachable (even when atptCode & schoolCode are already known)
   if (isNeisHealthy()) {
-    const resolved = await resolveOfficialNeisSchool(
-      atptCode,
-      schoolCode,
-      schoolName,
-      getEffectiveNeisKey()
-    );
-    if (resolved?.homepageUrl) {
-      saveDiscoveredHomepage(cleanKeyName, resolved.homepageUrl);
-      return resolved.homepageUrl;
+    const apiKey = getEffectiveNeisKey();
+    const hasCodes = /^[A-Z][0-9]{2}$/.test(atptCode) && /^[0-9]{6,10}$/.test(schoolCode);
+    if (hasCodes) {
+      const hmpgKey = `neis-hmpg:v1:${atptCode}:${schoolCode}`;
+      const neisHomepage = await neisCache.getOrLoad<string | null>(
+        hmpgKey,
+        30 * 24 * 60 * 60 * 1000,
+        async () => {
+          try {
+            const params = new URLSearchParams({
+              Type: 'json',
+              pIndex: '1',
+              pSize: '5',
+              ATPT_OFCDC_SC_CODE: atptCode,
+              SD_SCHUL_CODE: schoolCode,
+            });
+            if (apiKey) params.set('KEY', apiKey);
+            const json = await fetchJsonWithTimeout(`${NEIS_BASE}/schoolInfo?${params.toString()}`);
+            const row = json?.schoolInfo?.[1]?.row?.[0];
+            const rawHmpg = typeof row?.HMPG_ADRES === 'string' ? row.HMPG_ADRES.trim() : '';
+            const validated = rawHmpg ? validateSchoolHomepageUrl(rawHmpg)?.href || null : null;
+            return validated;
+          } catch {
+            return null;
+          }
+        },
+        (val) => Boolean(val)
+      );
+      if (neisHomepage) {
+        saveDiscoveredHomepage(cleanKeyName, neisHomepage);
+        return neisHomepage;
+      }
+    } else {
+      const resolved = await resolveOfficialNeisSchool(
+        atptCode,
+        schoolCode,
+        schoolName,
+        apiKey
+      );
+      if (resolved?.homepageUrl) {
+        saveDiscoveredHomepage(cleanKeyName, resolved.homepageUrl);
+        return resolved.homepageUrl;
+      }
     }
   }
 
@@ -1673,11 +1733,22 @@ async function fetchLiveSchoolNotices(
 
     const oldestPage1 = page1Rows.filter((r) => !r.isImportant).map((r) => r.date).sort()[0];
     if (page1Rows.length >= 5 && (!oldestPage1 || oldestPage1 >= fromDate)) {
-      const pageParam = page1.finalUrl.includes('selectNttList.do') ? 'currPage' : 'pageIndex';
+      // Detect CMS-specific page-2 link (e.g. list.do?s_idx=2, selectNttList.do?currPage=2, ?pageIndex=2)
+      let detectedPage2Url: string | null = null;
+      let detectedParamName: string | null = null;
+      const page2LinkMatch = page1.html.match(
+        /<a[^>]+href=["']([^"']+[?&](s_idx|currPage|pageIndex|page|cPage)=2(?:&[^"']*)?)["'][^>]*>\s*2\s*<\/a>/i
+      );
+      if (page2LinkMatch) {
+        detectedPage2Url = resolveRelativeUrl(page1.finalUrl, page2LinkMatch[1]);
+        detectedParamName = page2LinkMatch[2];
+      }
+
+      const defaultPageParam = page1.finalUrl.includes('selectNttList.do') ? 'currPage' : 'pageIndex';
       for (let pageIdx = 2; pageIdx <= 5; pageIdx++) {
         try {
-          const nextU = new URL(page1.finalUrl);
-          nextU.searchParams.set(pageParam, String(pageIdx));
+          const nextU = new URL(detectedPage2Url || page1.finalUrl);
+          nextU.searchParams.set(detectedParamName || defaultPageParam, String(pageIdx));
           const nextRes = await fetchSchoolHtmlWithTimeout(nextU.href, { timeoutMs: 4000 });
           if (!nextRes) break;
           const nextRows = parseTableNoticeRows(nextRes.html, type, page1.finalUrl, schoolName);
@@ -4062,6 +4133,106 @@ async function createApp() {
     }
   });
 
+  // 2a-2. Live Official School Notice Detail (Body Text + Attachments)
+  app.get('/api/neis/notice-detail', async (req, res) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim().slice(0, 500) : '';
+      const safeUrl = validateSchoolHomepageUrl(rawUrl);
+      if (!safeUrl) {
+        return res.status(400).json({ error: 'INVALID_NOTICE_URL' });
+      }
+
+      const detailCacheKey = `notice-detail:v1:${safeUrl.href}`;
+      const detail = await neisCache.getOrLoad(
+        detailCacheKey,
+        15 * 60 * 1000,
+        async () => {
+          const page = await fetchSchoolHtmlWithTimeout(safeUrl.href, { timeoutMs: 6500 });
+          if (!page) {
+            return { bodyText: '', attachments: [] as Array<{ name: string; url: string }>, sourceUrl: safeUrl.href };
+          }
+
+          const html = page.html;
+          const baseUrl = page.finalUrl;
+
+          // Extract attachment links
+          const attachmentsMap = new Map<string, { name: string; url: string }>();
+          const linkMatches = [...html.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]{1,220}?)<\/a>/gi)];
+          for (const m of linkMatches) {
+            const href = m[1].trim();
+            if (!href || href.startsWith('#') || href.startsWith('javascript')) continue;
+            const rawText = decodeHtmlEntities(m[2]).replace(/\s+/g, ' ').trim();
+            const isFileUrl =
+              /(?:fileDown|download|atchFile|FileDown|file\/down|\/file\/)/i.test(href) ||
+              /\.(?:pdf|hwp|hwpx|doc|docx|xls|xlsx|ppt|pptx|zip|png|jpe?g)(?:$|\?)/i.test(href);
+            const isFileText = /\.(?:pdf|hwp|hwpx|doc|docx|xls|xlsx|ppt|pptx|zip|png|jpe?g)\b/i.test(rawText);
+            if (!isFileUrl && !isFileText) continue;
+            if (/미리보기|바로보기/.test(rawText) && !isFileText) continue;
+
+            const resolved = resolveRelativeUrl(baseUrl, href);
+            if (!resolved) continue;
+            const cleanName = rawText.replace(/\s*\[?\s*\d+(?:\.\d+)?\s*(?:KB|MB|B|Bytes?)\s*\]?\s*$/i, '').trim() || '첨부파일';
+            if (!attachmentsMap.has(resolved)) {
+              attachmentsMap.set(resolved, { name: cleanName.slice(0, 100), url: resolved });
+            }
+          }
+
+          // Extract main body HTML from common Korean school CMS containers
+          const cleanedHtml = html
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<style[\s\S]*?<\/style>/gi, '')
+            .replace(/<!--[\s\S]*?-->/g, '');
+
+          const bodyPatterns: RegExp[] = [
+            /<div[^>]+class=["'][^"']*(?:usm-view-content|board_view_con|bbs_view_con|view_con|view_cont|bd_view_cont|ntt_cn|board-view-body|board_txt|bbs_content|view_content|article_body)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+            /<td[^>]+class=["'][^"']*(?:view_con|ntt_cn|content|board_txt|bbs_con)[^"']*["'][^>]*>([\s\S]*?)<\/td>/i,
+            /<article[^>]*>([\s\S]*?)<\/article>/i,
+          ];
+
+          let bodyHtml = '';
+          for (const pat of bodyPatterns) {
+            const match = cleanedHtml.match(pat);
+            if (match && match[1] && decodeHtmlEntities(match[1]).length >= 15) {
+              bodyHtml = match[1];
+              break;
+            }
+          }
+
+          const htmlToReadableText = (fragment: string): string => {
+            const withBreaks = fragment
+              .replace(/<br\s*\/?>/gi, '\n')
+              .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n');
+            const lines = withBreaks
+              .split('\n')
+              .map((line) => decodeHtmlEntities(line))
+              .filter((line) => line.length > 0);
+            const deduped: string[] = [];
+            for (const line of lines) {
+              if (deduped[deduped.length - 1] !== line) {
+                deduped.push(line);
+              }
+            }
+            return deduped.join('\n').slice(0, 4000);
+          };
+
+          const bodyText = bodyHtml ? htmlToReadableText(bodyHtml) : '';
+
+          return {
+            bodyText,
+            attachments: Array.from(attachmentsMap.values()).slice(0, 12),
+            sourceUrl: baseUrl,
+          };
+        },
+        (val) => Boolean(val.bodyText || val.attachments.length > 0)
+      );
+
+      res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+      return res.json(detail);
+    } catch {
+      return res.status(502).json({ error: 'NOTICE_DETAIL_FETCH_FAILED', bodyText: '', attachments: [] });
+    }
+  });
+
   // 2b. Approximate IP-based Location Fallback (singleflight cached per IP, dual provider fallback)
   app.get('/api/location/approx', async (req, res) => {
     try {
@@ -4664,14 +4835,19 @@ async function createApp() {
       }
       const { atptCode, schoolCode } = resolved;
 
-      const cacheKey = `tt:${level}:${atptCode}:${schoolCode}:${grade}:${classNum}:${weekDatesRaw.join(',')}:${apiKey ? 'k' : 'nk'}`;
-      const data = await neisCache.getOrLoad(cacheKey, CACHE_TTL_TIMETABLE_MS, async () => {
+      const cacheKey = `tt:v2:${level}:${atptCode}:${schoolCode}:${grade}:${classNum}:${weekDatesRaw.join(',')}:${apiKey ? 'k' : 'nk'}`;
+      const bypassCache = req.query.refresh === '1';
+
+      const loadTimetable = async () => {
         const endpoint =
           level === '초등학교'
             ? 'elsTimetable'
             : level === '중학교'
               ? 'misTimetable'
               : 'hisTimetable';
+
+        const HOLIDAY_SUBJECT_RE =
+          /^(?:신정|설날|설연휴|추석|추석연휴|삼일절|3\.1절|어린이날|현충일|광복절|개천절|한글날|성탄절|크리스마스|부처님오신날|석가탄신일|대체공휴일|임시공휴일|공휴일|재량휴업일?|토요휴업일?|개교기념일|겨울방학|여름방학|봄방학|학년말방학|휴업일|휴일)$/;
 
         const days: Record<number, Array<{ period: number; subject: string; room?: string }>> = {
           1: [],
@@ -4680,6 +4856,7 @@ async function createApp() {
           4: [],
           5: [],
         };
+        const dayHolidays: Record<number, string> = {};
         let maxPeriod = 0;
 
         const appendRows = (rows: Record<string, string>[]) => {
@@ -4693,48 +4870,95 @@ async function createApp() {
             );
             const weekday = d.getDay();
             const period = parseInt(row.PERIO || '0', 10);
-            if (weekday >= 1 && weekday <= 5 && period >= 1) {
-              maxPeriod = Math.max(maxPeriod, period);
-              if (!days[weekday].some((c) => c.period === period)) {
-                const rawSubject = (row.ITRT_CNTNT || '').replace(/^[-*\s]+/, '').trim();
-                days[weekday].push({
-                  period,
-                  subject: rawSubject || '자율',
-                  room: row.CLRM_NM ? `${row.CLRM_NM}반` : `${grade}-${classNum} 교실`,
-                });
+            if (weekday < 1 || weekday > 5 || period < 1 || period > 10) continue;
+
+            const rawSubject = (row.ITRT_CNTNT || '')
+              .replace(/^[-*\s]+/, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (!rawSubject) continue;
+
+            // Separate holiday/non-class placeholders (e.g. "신정", "재량휴업일") from actual classes
+            if (HOLIDAY_SUBJECT_RE.test(rawSubject)) {
+              if (!dayHolidays[weekday]) {
+                dayHolidays[weekday] = rawSubject;
+              }
+              continue;
+            }
+
+            maxPeriod = Math.max(maxPeriod, period);
+            const existing = days[weekday].find((c) => c.period === period);
+            if (!existing) {
+              days[weekday].push({
+                period,
+                subject: rawSubject,
+                room: row.CLRM_NM ? `${row.CLRM_NM}반` : `${grade}-${classNum} 교실`,
+              });
+            } else {
+              // Merge distinct elective subjects on the same period (common in high schools)
+              const parts = existing.subject.split(' / ');
+              if (!parts.includes(rawSubject) && parts.length < 3) {
+                existing.subject = `${existing.subject} / ${rawSubject}`;
               }
             }
           }
         };
 
         if (apiKey) {
-          const params = new URLSearchParams({
-            KEY: apiKey,
-            Type: 'json',
-            pIndex: '1',
-            pSize: '100',
-            ATPT_OFCDC_SC_CODE: atptCode,
-            SD_SCHUL_CODE: schoolCode,
-            GRADE: String(grade),
-            CLASS_NM: String(classNum),
-            TI_FROM_YMD: weekDatesRaw[0],
-            TI_TO_YMD: weekDatesRaw[weekDatesRaw.length - 1],
-          });
-          let json: Record<string, unknown> | null = null;
-          try {
-            json = (await fetchJsonWithTimeout(
+          const fetchPage = async (pageIndex: number) => {
+            const params = new URLSearchParams({
+              KEY: apiKey,
+              Type: 'json',
+              pIndex: String(pageIndex),
+              pSize: '100',
+              ATPT_OFCDC_SC_CODE: atptCode,
+              SD_SCHUL_CODE: schoolCode,
+              GRADE: String(grade),
+              CLASS_NM: String(classNum),
+              TI_FROM_YMD: weekDatesRaw[0],
+              TI_TO_YMD: weekDatesRaw[weekDatesRaw.length - 1],
+            });
+            return (await fetchJsonWithTimeout(
               `${NEIS_BASE}/${endpoint}?${params.toString()}`
             )) as Record<string, unknown>;
+          };
+
+          let json: Record<string, unknown> | null = null;
+          try {
+            json = await fetchPage(1);
           } catch (err) {
             markNeisFailed();
             throw err;
           }
-          const tableNode = json?.[endpoint] as Array<{ row?: Record<string, string>[] }> | undefined;
+          const tableNode = json?.[endpoint] as
+            | Array<{
+                head?: Array<{ list_total_count?: number }>;
+                row?: Record<string, string>[];
+              }>
+            | undefined;
           const rows = tableNode?.[1]?.row;
+          const totalCount = Number(tableNode?.[0]?.head?.[0]?.list_total_count || 0);
           const resultCode = (json?.RESULT as { CODE?: string } | undefined)?.CODE;
           if (Array.isArray(rows)) {
             markNeisUp();
             appendRows(rows);
+            // Paginate if a high school week exceeds 100 rows
+            if (totalCount > 100) {
+              const extraPages = Math.min(3, Math.ceil(totalCount / 100));
+              for (let p = 2; p <= extraPages; p++) {
+                try {
+                  const nextJson = await fetchPage(p);
+                  const nextNode = nextJson?.[endpoint] as
+                    | Array<{ row?: Record<string, string>[] }>
+                    | undefined;
+                  if (Array.isArray(nextNode?.[1]?.row)) {
+                    appendRows(nextNode[1].row);
+                  }
+                } catch {
+                  break;
+                }
+              }
+            }
           } else if (resultCode === 'INFO-200') {
             markNeisUp();
           } else if (resultCode && resultCode.startsWith('ERROR-')) {
@@ -4742,7 +4966,6 @@ async function createApp() {
           }
         } else {
           // Without API key, NEIS limits pSize to 5 per request.
-          // Fetching each weekday in parallel returns real periods 1-5 for Mon-Fri!
           const dayResults = await Promise.all(
             weekDatesRaw.map(async (ymd) => {
               try {
@@ -4771,15 +4994,24 @@ async function createApp() {
 
         Object.keys(days).forEach((k) => {
           days[Number(k)].sort((a, b) => a.period - b.period);
+          // If a day actually has normal classes, don't mark it as a holiday
+          if (days[Number(k)].length > 0 && dayHolidays[Number(k)]) {
+            delete dayHolidays[Number(k)];
+          }
         });
 
         return {
           days,
+          ...(Object.keys(dayHolidays).length > 0 ? { dayHolidays } : {}),
           maxPeriod,
           source: 'neis',
           isPartialWithoutKey: !apiKey && maxPeriod > 0,
         };
-      });
+      };
+
+      const data = bypassCache
+        ? await loadTimetable()
+        : await neisCache.getOrLoad(cacheKey, CACHE_TTL_TIMETABLE_MS, loadTimetable);
 
       res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
       return res.json({ data, source: 'neis' });

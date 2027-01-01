@@ -2,6 +2,7 @@ import {
   AcademicEvent,
   MealInfo,
   NearbySchoolsResult,
+  NoticeDetailContent,
   NoticesResult,
   SchoolInfo,
   SchoolLevel,
@@ -572,6 +573,9 @@ export async function fetchWeeklyTimetable(
         classNum: String(classNum),
         dates: weekDates.join(','),
       });
+      if (options?.forceRefresh) {
+        params.set('refresh', '1');
+      }
 
       const res = await fetchWithRetry<{
         data: WeeklyTimetable;
@@ -920,43 +924,54 @@ export async function fetchNotices(
       return result;
     }
 
-    if (lastKnownCache?.data) {
+    if (lastKnownCache?.data && lastKnownCache.data.source === 'school_web') {
       return { ...lastKnownCache.data, isStale: true };
     }
 
-    const fallbackFiltered = getFallbackNotices(school.schoolName).filter(
-      (n) => n.date >= from && n.date <= to
-    );
     return {
-      data: fallbackFiltered,
-      source: 'sample',
+      data: [],
+      source: 'unavailable',
       homepageUrl: res?.homepageUrl || null,
       from,
       to,
-      totalAvailable: fallbackFiltered.length,
-      latestDate: fallbackFiltered[0]?.date || null,
+      totalAvailable: 0,
+      latestDate: null,
       isStale: false,
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
-    if (lastKnownCache?.data) {
+    if (lastKnownCache?.data && lastKnownCache.data.source === 'school_web') {
       return { ...lastKnownCache.data, isStale: true };
     }
-    const fallbackFiltered = getFallbackNotices(school.schoolName).filter(
-      (n) => n.date >= from && n.date <= to
-    );
     return {
-      data: fallbackFiltered,
-      source: 'sample',
+      data: [],
+      source: 'unavailable',
       homepageUrl: null,
       from,
       to,
-      totalAvailable: fallbackFiltered.length,
-      latestDate: fallbackFiltered[0]?.date || null,
+      totalAvailable: 0,
+      latestDate: null,
       isStale: false,
     };
+  }
+}
+
+export async function fetchNoticeDetail(
+  url: string,
+  signal?: AbortSignal
+): Promise<NoticeDetailContent | null> {
+  if (!url) return null;
+  try {
+    const params = new URLSearchParams({ url });
+    const res = await fetchWithRetry<NoticeDetailContent>(
+      `/api/neis/notice-detail?${params.toString()}`,
+      { timeoutMs: 8000, retries: 1, signal }
+    );
+    return res || null;
+  } catch {
+    return null;
   }
 }
 
@@ -975,6 +990,7 @@ export const schoolService = {
   fetchAcademicSchedule,
   fetchUpcomingExams,
   fetchNotices,
+  fetchNoticeDetail,
   peekMonthMeals,
   peekWeeklyTimetable,
   peekAcademicSchedule,

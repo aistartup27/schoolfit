@@ -1,6 +1,15 @@
-import React from 'react';
-import { Bookmark, CalendarClock, CheckCircle2, ExternalLink, PlusCircle } from 'lucide-react';
-import { NoticeItem } from '../types/school';
+import React, { useEffect, useState } from 'react';
+import {
+  Bookmark,
+  CalendarClock,
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
+  Paperclip,
+  PlusCircle,
+} from 'lucide-react';
+import { NoticeDetailContent, NoticeItem } from '../types/school';
+import { schoolService } from '../services/schoolService';
 import { BottomSheet } from './BottomSheet';
 import { calculateDDay, formatDDayLabel, formatFullDate, formatShortDate } from '../utils/dateUtils';
 
@@ -19,11 +28,43 @@ export const NoticeDetailSheet: React.FC<NoticeDetailSheetProps> = ({
   onToggleBookmark,
   onAddToTodo,
 }) => {
+  const [liveDetail, setLiveDetail] = useState<NoticeDetailContent | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  useEffect(() => {
+    if (!notice?.sourceUrl) {
+      setLiveDetail(null);
+      setLoadingDetail(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLiveDetail(null);
+    setLoadingDetail(true);
+    void schoolService
+      .fetchNoticeDetail(notice.sourceUrl, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setLiveDetail(res);
+          setLoadingDetail(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLoadingDetail(false);
+        }
+      });
+    return () => controller.abort();
+  }, [notice?.id, notice?.sourceUrl]);
+
   if (!notice) return null;
 
   const deadlineDiff =
     notice.requiresSubmission && notice.deadline ? calculateDDay(notice.deadline) : null;
   const showDeadline = deadlineDiff !== null && deadlineDiff >= 0;
+  const isBoilerplateSummary =
+    /공식 홈페이지 (?:공지사항|가정통신문)\s*\(\d{4}-\d{2}-\d{2}\s*등록\)/.test(notice.summary || '');
+  const displayBody = liveDetail?.bodyText?.trim() || notice.content;
+  const attachments = liveDetail?.attachments || [];
 
   return (
     <BottomSheet
@@ -99,21 +140,56 @@ export const NoticeDetailSheet: React.FC<NoticeDetailSheetProps> = ({
           </div>
         )}
 
-        {/* 1-Line Key Summary */}
-        <div className="p-4 rounded-2xl bg-[#F2F4F6] dark:bg-[#262629]">
-          <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#3182F6] mb-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>핵심 1줄 요약</span>
+        {/* 1-Line Key Summary (only when meaningful, not boilerplate) */}
+        {notice.summary && !isBoilerplateSummary && (
+          <div className="p-4 rounded-2xl bg-[#F2F4F6] dark:bg-[#262629]">
+            <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#3182F6] mb-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>핵심 1줄 요약</span>
+            </div>
+            <p className="text-[14.5px] leading-[1.55] font-semibold text-[#191F28] dark:text-[#F2F4F6]">
+              {notice.summary}
+            </p>
           </div>
-          <p className="text-[14.5px] leading-[1.55] font-semibold text-[#191F28] dark:text-[#F2F4F6]">
-            {notice.summary}
-          </p>
-        </div>
+        )}
 
         {/* Body Content */}
-        <div className="pt-1 text-[14.5px] leading-[1.72] text-[#333D4B] dark:text-[#D1D6DB] whitespace-pre-line select-text">
-          {notice.content}
+        <div className="p-4 rounded-2xl bg-[#F9FAFB] dark:bg-[#222225] text-[14px] leading-[1.72] text-[#333D4B] dark:text-[#D1D6DB] whitespace-pre-line select-text">
+          {loadingDetail ? (
+            <div className="flex items-center gap-2 py-4 justify-center text-[13px] text-[#8B95A1]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#3182F6]" />
+              <span>학교 홈페이지 원문과 첨부파일을 불러오고 있어요</span>
+            </div>
+          ) : (
+            displayBody
+          )}
         </div>
+
+        {/* Attachments */}
+        {!loadingDetail && attachments.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#4E5968] dark:text-[#B0B8C1]">
+              <Paperclip className="w-3.5 h-3.5 text-[#3182F6]" />
+              <span>첨부파일 ({attachments.length})</span>
+            </div>
+            <div className="space-y-1.5">
+              {attachments.map((file, idx) => (
+                <a
+                  key={`${file.url}-${idx}`}
+                  href={file.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F2F4F6] dark:bg-[#2A2A2D] hover:bg-[#E5E8EB] dark:hover:bg-[#323236] transition-colors"
+                >
+                  <span className="text-[13px] font-medium text-[#191F28] dark:text-[#F2F4F6] truncate">
+                    {file.name}
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-[#3182F6] shrink-0" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
 
         {notice.sourceUrl && (
           <a

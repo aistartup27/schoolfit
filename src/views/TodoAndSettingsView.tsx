@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  Calculator,
   Calendar,
   Check,
   CheckSquare,
@@ -33,6 +34,7 @@ import {
   AuthUser,
   CustomDDay,
   FontScale,
+  GradeSubject,
   MealInfo,
   PushNotificationSettings,
   TabKey,
@@ -42,6 +44,7 @@ import {
   UserProfile,
   WeeklyTimetable,
 } from '../types/school';
+import { GradeCalculatorPanel } from '../components/GradeCalculatorPanel';
 import { ALLERGY_MAP } from '../data/fallbackData';
 import {
   calculateDDay,
@@ -68,7 +71,10 @@ interface TodoAndSettingsViewProps {
   pushSettings: PushNotificationSettings;
   showWebGuide: boolean;
   isPWAInstallable: boolean;
-  initialSubTab?: 'todo' | 'settings';
+  viewMode?: 'tools' | 'settings';
+  gradeSubjects?: GradeSubject[];
+  onChangeGradeSubjects?: (subjects: GradeSubject[]) => void;
+  initialSubTab?: 'todo' | 'grades' | 'settings';
   prefillTodoSubject?: string | null;
   onClearPrefillSubject?: () => void;
   onChangeTheme: (theme: ThemeMode) => void;
@@ -116,6 +122,9 @@ export const TodoAndSettingsView: React.FC<TodoAndSettingsViewProps> = ({
   pushSettings,
   showWebGuide,
   isPWAInstallable,
+  viewMode = 'tools',
+  gradeSubjects = [],
+  onChangeGradeSubjects,
   initialSubTab = 'todo',
   prefillTodoSubject,
   onClearPrefillSubject,
@@ -141,7 +150,9 @@ export const TodoAndSettingsView: React.FC<TodoAndSettingsViewProps> = ({
   onResetAllData,
   onNavigateTab,
 }) => {
-  const [subTab, setSubTab] = useState<'todo' | 'settings'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'todo' | 'grades' | 'settings'>(
+    viewMode === 'settings' ? 'settings' : initialSubTab === 'settings' ? 'todo' : initialSubTab
+  );
 
   // Todo filters & add modal
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'done'>('all');
@@ -160,8 +171,12 @@ export const TodoAndSettingsView: React.FC<TodoAndSettingsViewProps> = ({
   const [resetSheetOpen, setResetSheetOpen] = useState(false);
 
   useEffect(() => {
-    setSubTab(initialSubTab);
-  }, [initialSubTab]);
+    if (viewMode === 'settings') {
+      setSubTab('settings');
+    } else {
+      setSubTab(initialSubTab === 'grades' ? 'grades' : 'todo');
+    }
+  }, [initialSubTab, viewMode]);
 
   useEffect(() => {
     if (prefillTodoSubject) {
@@ -270,56 +285,92 @@ export const TodoAndSettingsView: React.FC<TodoAndSettingsViewProps> = ({
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-[20px] font-extrabold tracking-tight text-[#191F28] dark:text-[#F2F4F6]">
-              {subTab === 'todo' ? '할 일 · 수행평가' : '설정'}
+              {viewMode === 'settings'
+                ? '설정'
+                : subTab === 'grades'
+                  ? '성적 계산기'
+                  : '스쿨 도구'}
             </h1>
             <p className="text-[12.5px] text-[#6B7684] dark:text-[#98A2B3] mt-0.5">
-              {subTab === 'todo'
-                ? '수행평가와 준비물을 놓치지 않게 관리해요'
-                : '학교 전환, 알레르기, 화면, 알림을 간편하게 설정해요'}
+              {viewMode === 'settings'
+                ? '학교 전환, 계정 동기화, 알레르기, 화면, 알림을 설정해요'
+                : subTab === 'grades'
+                  ? '반영 비율과 점수로 목표 등급까지 필요한 점수를 계산해요'
+                  : '할 일·수행평가, 성적 계산기, 위젯을 한곳에서 써보세요'}
             </p>
           </div>
-          {subTab === 'todo' && (
-            <button
-              type="button"
-              onClick={() => setAddSheetOpen(true)}
-              className="h-[38px] px-3.5 rounded-xl bg-[#3182F6] text-white text-[13px] font-bold flex items-center gap-1 active:scale-95 transition-transform"
-            >
-              <Plus className="w-4 h-4" />
-              <span>추가</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {viewMode === 'tools' && subTab === 'todo' && (
+              <button
+                type="button"
+                onClick={() => setAddSheetOpen(true)}
+                className="h-[38px] px-3.5 rounded-xl bg-[#3182F6] text-white text-[13px] font-bold flex items-center gap-1 active:scale-95 transition-transform"
+              >
+                <Plus className="w-4 h-4" />
+                <span>할 일 추가</span>
+              </button>
+            )}
+            {viewMode === 'tools' && (
+              <button
+                type="button"
+                onClick={onOpenWidgetMode}
+                aria-label="홈 위젯 모드 열기"
+                className="h-[38px] px-3 rounded-xl bg-white dark:bg-[#1E1E1E] text-[#333D4B] dark:text-[#E5E8EB] text-[12.5px] font-bold flex items-center gap-1.5 shadow-xs dark:shadow-none active:scale-95 transition-transform"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-[#3182F6]" />
+                <span className="hidden sm:inline">위젯</span>
+              </button>
+            )}
+            {viewMode === 'tools' && onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('more')}
+                aria-label="설정 열기"
+                className="md:hidden w-[38px] h-[38px] rounded-xl bg-white dark:bg-[#1E1E1E] text-[#6B7684] dark:text-[#98A2B3] flex items-center justify-center shadow-xs dark:shadow-none active:scale-95 transition-transform"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="mt-3.5 grid grid-cols-2 gap-1 p-1 bg-[#E5E8EB]/80 dark:bg-[#1E1E1E] rounded-2xl">
-          <button
-            type="button"
-            onClick={() => setSubTab('todo')}
-            className={`h-[38px] rounded-xl text-[13.5px] font-bold whitespace-nowrap flex items-center justify-center gap-1.5 transition-all ${
-              subTab === 'todo'
-                ? 'bg-white dark:bg-[#2C2C2E] text-[#191F28] dark:text-[#F2F4F6] shadow-xs'
-                : 'text-[#6B7684] dark:text-[#8B95A1]'
-            }`}
-          >
-            <CheckSquare className="w-4 h-4" />
-            <span>할 일 메모 ({todos.filter((t) => !t.completed).length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('settings')}
-            className={`h-[38px] rounded-xl text-[13.5px] font-bold whitespace-nowrap flex items-center justify-center gap-1.5 transition-all ${
-              subTab === 'settings'
-                ? 'bg-white dark:bg-[#2C2C2E] text-[#191F28] dark:text-[#F2F4F6] shadow-xs'
-                : 'text-[#6B7684] dark:text-[#8B95A1]'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>설정</span>
-          </button>
-        </div>
+        {viewMode === 'tools' && (
+          <div className="mt-3.5 grid grid-cols-2 gap-1 p-1 bg-[#E5E8EB]/80 dark:bg-[#1E1E1E] rounded-2xl">
+            <button
+              type="button"
+              onClick={() => setSubTab('todo')}
+              className={`h-[38px] rounded-xl text-[13px] font-bold whitespace-nowrap flex items-center justify-center gap-1.5 transition-all ${
+                subTab === 'todo'
+                  ? 'bg-white dark:bg-[#2C2C2E] text-[#191F28] dark:text-[#F2F4F6] shadow-xs'
+                  : 'text-[#6B7684] dark:text-[#8B95A1]'
+              }`}
+            >
+              <CheckSquare className="w-4 h-4" />
+              <span>할 일 · 수행평가 ({todos.filter((t) => !t.completed).length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('grades')}
+              className={`h-[38px] rounded-xl text-[13px] font-bold whitespace-nowrap flex items-center justify-center gap-1.5 transition-all ${
+                subTab === 'grades'
+                  ? 'bg-white dark:bg-[#2C2C2E] text-[#191F28] dark:text-[#F2F4F6] shadow-xs'
+                  : 'text-[#6B7684] dark:text-[#8B95A1]'
+              }`}
+            >
+              <Calculator className="w-4 h-4" />
+              <span>성적 계산기</span>
+            </button>
+          </div>
+        )}
       </header>
 
       <div className="px-4 md:px-2 mt-2">
-        {subTab === 'todo' ? (
+        {viewMode === 'tools' && subTab === 'grades' ? (
+          <GradeCalculatorPanel
+            subjects={gradeSubjects}
+            onChangeSubjects={(next) => onChangeGradeSubjects?.(next)}
+          />
+        ) : viewMode === 'tools' ? (
           <div className="space-y-3.5 md:space-y-0 md:grid md:grid-cols-12 md:gap-5 md:items-start animate-tab-enter">
             <div className="space-y-3.5 md:col-span-5">
             {/* Progress Summary Card */}
@@ -482,7 +533,7 @@ export const TodoAndSettingsView: React.FC<TodoAndSettingsViewProps> = ({
                       <span>웹 접속 전용 안내 · 앱 설치 시 자동 숨김</span>
                     </div>
                     <h2 className="text-[17px] font-extrabold tracking-tight">
-                      홈 화면에 스쿨핏 설치하고 위젯으로 써보세요
+                      홈 화면에 스쿨데이 설치하고 위젯으로 써보세요
                     </h2>
                     <p className="text-[13px] text-white/85">
                       안드로이드·아이폰 홈 화면 추가 방법과 첫 사용법을 이미지로 쉽게 안내해 드려요.
@@ -854,7 +905,7 @@ export const TodoAndSettingsView: React.FC<TodoAndSettingsViewProps> = ({
               {notifPreviewOpen && (
                 <div className="mt-3 p-3.5 rounded-2xl bg-[#191F28] dark:bg-[#2C2C2E] text-white shadow-md animate-fade-in">
                   <div className="flex items-center justify-between text-[11px] text-white/70">
-                    <span className="font-bold text-white">스쿨핏 · {profile.school.schoolName}</span>
+                    <span className="font-bold text-white">스쿨데이 · {profile.school.schoolName}</span>
                     <span className="tabular-nums">오전 {pushSettings.morningMealTime}</span>
                   </div>
                   <p className="mt-1 text-[13px] font-bold">오늘의 점심 메뉴가 도착했어요</p>
@@ -1131,7 +1182,7 @@ export const TodoAndSettingsView: React.FC<TodoAndSettingsViewProps> = ({
 
             {/* Footer Info */}
             <div className="md:col-span-2 px-2 pt-1 pb-4 flex items-center justify-between text-[12px] text-[#8B95A1]">
-              <span>스쿨핏 (SchoolFit)</span>
+              <span>스쿨데이 (SchoolDay)</span>
               <span>교육부 나이스(NEIS) · 클라우드 동기화</span>
             </div>
           </div>

@@ -25,8 +25,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: '스쿨핏 (SchoolFit)',
-          short_name: '스쿨핏',
+          name: '스쿨데이 (SchoolDay)',
+          short_name: '스쿨데이',
           description: '우리 학교 오늘의 급식, 실시간 시간표, 학사일정, 공지사항을 한눈에 확인하는 초·중·고 학교생활 앱',
           theme_color: '#3182F6',
           background_color: '#F2F4F6',

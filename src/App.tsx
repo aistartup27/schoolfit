@@ -4,7 +4,10 @@ import {
   AcademicEvent,
   AuthUser,
   CustomDDay,
+  CustomTimetableMap,
+  CustomTimetableOverride,
   FontScale,
+  GradeSubject,
   MealInfo,
   NoticeItem,
   PushNotificationSettings,
@@ -108,6 +111,15 @@ export default function App() {
   const [userAllergies, setUserAllergies] = useState<number[]>(() =>
     storageService.getUserAllergies()
   );
+  const [favoriteFoods, setFavoriteFoods] = useState<string[]>(() =>
+    storageService.getFavoriteFoods()
+  );
+  const [customTimetable, setCustomTimetable] = useState<CustomTimetableMap>(() =>
+    storageService.getCustomTimetable()
+  );
+  const [gradeSubjects, setGradeSubjects] = useState<GradeSubject[]>(() =>
+    storageService.getGradeSubjects()
+  );
   const [pushSettings, setPushSettings] = useState<PushNotificationSettings>(() =>
     storageService.getPushSettings()
   );
@@ -146,7 +158,7 @@ export default function App() {
     return params.get('view') === 'widget';
   });
   const [scheduleSubTab, setScheduleSubTab] = useState<'timetable' | 'calendar'>('timetable');
-  const [moreSubTab, setMoreSubTab] = useState<'todo' | 'settings'>('todo');
+  const [moreSubTab, setMoreSubTab] = useState<'todo' | 'grades' | 'settings'>('todo');
   const [schoolPickerOpen, setSchoolPickerOpen] = useState(false);
   const [customAuthOpen, setCustomAuthOpen] = useState(false);
   const [webGuideOpen, setWebGuideOpen] = useState(false);
@@ -653,8 +665,17 @@ export default function App() {
     if (tab === 'schedule' && (subView === 'timetable' || subView === 'calendar')) {
       setScheduleSubTab(subView);
     }
-    if (tab === 'more' && (subView === 'todo' || subView === 'settings')) {
+    if (tab === 'more' && subView === 'todo') {
+      setMoreSubTab('todo');
+      setActiveTab('tools');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (tab === 'tools' && (subView === 'todo' || subView === 'grades')) {
       setMoreSubTab(subView);
+    }
+    if (tab === 'more' && subView === 'settings') {
+      setMoreSubTab('settings');
     }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -785,6 +806,86 @@ export default function App() {
     storageService.saveUserAllergies(codes);
     pushSettingsToCloud({ userAllergies: codes });
   };
+
+  const handleSaveFavoriteFoods = (foods: string[]) => {
+    setFavoriteFoods(foods);
+    storageService.saveFavoriteFoods(foods);
+  };
+
+  const handleSaveCustomTimetableCell = (
+    day: number,
+    period: number,
+    override: CustomTimetableOverride
+  ) => {
+    if (!profile) return;
+    const key = `${profile.school.schoolCode}:${profile.grade}:${profile.classNum}:${day}:${period}`;
+    const next = { ...customTimetable, [key]: override };
+    setCustomTimetable(next);
+    storageService.saveCustomTimetable(next);
+    showToast(`${period}교시 수업을 내 시간표에 저장했어요`);
+  };
+
+  const handleResetCustomTimetableCell = (day: number, period: number) => {
+    if (!profile) return;
+    const key = `${profile.school.schoolCode}:${profile.grade}:${profile.classNum}:${day}:${period}`;
+    const next = { ...customTimetable };
+    delete next[key];
+    setCustomTimetable(next);
+    storageService.saveCustomTimetable(next);
+    showToast('나이스 원본 시간표로 복구했어요');
+  };
+
+  const handleChangeGradeSubjects = (subjects: GradeSubject[]) => {
+    setGradeSubjects(subjects);
+    storageService.saveGradeSubjects(subjects);
+  };
+
+  const effectiveTimetable = useMemo<WeeklyTimetable | null>(() => {
+    if (!timetable || !profile) return timetable;
+    const prefix = `${profile.school.schoolCode}:${profile.grade}:${profile.classNum}:`;
+    const matchingKeys = Object.keys(customTimetable).filter((k) => k.startsWith(prefix));
+    if (matchingKeys.length === 0) return timetable;
+
+    const mergedDays: WeeklyTimetable['days'] = {
+      1: [...(timetable.days[1] || [])],
+      2: [...(timetable.days[2] || [])],
+      3: [...(timetable.days[3] || [])],
+      4: [...(timetable.days[4] || [])],
+      5: [...(timetable.days[5] || [])],
+    };
+    let maxPeriod = timetable.maxPeriod;
+
+    for (const key of matchingKeys) {
+      const rest = key.slice(prefix.length);
+      const [dayStr, periodStr] = rest.split(':');
+      const day = Number(dayStr);
+      const period = Number(periodStr);
+      const ov = customTimetable[key];
+      if (!ov || day < 1 || day > 5 || period < 1 || period > 10) continue;
+      maxPeriod = Math.max(maxPeriod, period);
+      const idx = mergedDays[day].findIndex((c) => c.period === period);
+      const nextCell = {
+        period,
+        subject: ov.subject,
+        room: ov.room,
+        teacher: ov.teacher,
+        memo: ov.memo,
+        isCustom: true,
+      };
+      if (idx >= 0) {
+        mergedDays[day][idx] = nextCell;
+      } else {
+        mergedDays[day].push(nextCell);
+        mergedDays[day].sort((a, b) => a.period - b.period);
+      }
+    }
+
+    return {
+      ...timetable,
+      days: mergedDays,
+      maxPeriod,
+    };
+  }, [timetable, profile, customTimetable]);
 
   const handleUpdatePushSettings = (settings: PushNotificationSettings) => {
     setPushSettings(settings);
@@ -1011,7 +1112,7 @@ export default function App() {
   const handleQuickAddSubjectTodo = (subject: string) => {
     setPrefillTodoSubject(subject);
     setMoreSubTab('todo');
-    setActiveTab('more');
+    setActiveTab('tools');
   };
 
   const unreadImportantCount = useMemo(
@@ -1140,12 +1241,13 @@ export default function App() {
               profile={profile}
               todayMeals={todayMeals}
               todayMealsSource={todayMealsSource}
-              timetable={timetable}
+              timetable={effectiveTimetable}
               notices={notices}
               customDDays={customDDays}
               upcomingExams={upcomingExams}
               todos={todos}
               userAllergies={userAllergies}
+              favoriteFoods={favoriteFoods}
               showWebGuide={showWebGuide}
               onOpenWebGuide={() => setWebGuideOpen(true)}
               onOpenSchoolPicker={() => setSchoolPickerOpen(true)}
@@ -1159,9 +1261,12 @@ export default function App() {
             <MealView
               school={profile.school}
               userAllergies={userAllergies}
+              favoriteFoods={favoriteFoods}
               customHomepageUrl={customSchoolHomepages[profile.school.schoolName] || ''}
               cacheVersion={cacheVersion}
               onSaveUserAllergies={handleSaveUserAllergies}
+              onSaveFavoriteFoods={handleSaveFavoriteFoods}
+              onShowToast={showToast}
             />
           )}
 
@@ -1187,7 +1292,7 @@ export default function App() {
           {activeTab === 'schedule' && (
             <ScheduleView
               profile={profile}
-              timetable={timetable}
+              timetable={effectiveTimetable}
               customDDays={customDDays}
               upcomingExams={upcomingExams}
               initialSubTab={scheduleSubTab}
@@ -1197,11 +1302,15 @@ export default function App() {
               onAddDDay={handleAddDDay}
               onDeleteDDay={handleDeleteDDay}
               onQuickAddSubjectTodo={handleQuickAddSubjectTodo}
+              onSaveCustomCell={handleSaveCustomTimetableCell}
+              onResetCustomCell={handleResetCustomTimetableCell}
+              onShowToast={showToast}
             />
           )}
 
-          {activeTab === 'more' && (
+          {(activeTab === 'tools' || activeTab === 'more') && (
             <TodoAndSettingsView
+              viewMode={activeTab === 'tools' ? 'tools' : 'settings'}
               profile={profile}
               savedProfiles={savedProfiles}
               theme={theme}
@@ -1211,11 +1320,13 @@ export default function App() {
               customDDays={customDDays}
               upcomingExams={upcomingExams}
               todayMeals={todayMeals}
-              timetable={timetable}
+              timetable={effectiveTimetable}
               userAllergies={userAllergies}
               pushSettings={pushSettings}
               showWebGuide={showWebGuide}
               isPWAInstallable={isInstallable}
+              gradeSubjects={gradeSubjects}
+              onChangeGradeSubjects={handleChangeGradeSubjects}
               initialSubTab={moreSubTab}
               prefillTodoSubject={prefillTodoSubject}
               onClearPrefillSubject={() => setPrefillTodoSubject(null)}

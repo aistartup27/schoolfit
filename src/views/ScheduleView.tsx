@@ -5,27 +5,38 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Loader2,
   MapPin,
+  Pencil,
   Pin,
   Plus,
   PlusCircle,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  StickyNote,
   Trash2,
+  User,
 } from 'lucide-react';
 import {
   AcademicEvent,
   CustomDDay,
+  CustomTimetableOverride,
   TimetableCell,
   UserProfile,
   WeeklyTimetable,
 } from '../types/school';
 import { schoolService } from '../services/schoolService';
+import { exportTimetableShareCard } from '../utils/shareCardUtils';
 import {
+  addDays,
   calculateDDay,
   formatDDayLabel,
   formatShortDate,
   getCurrentSchoolPeriod,
   getMonthCalendarDays,
   getRelativeDateString,
+  getWeekDates,
   parseDateString,
   toDateString,
 } from '../utils/dateUtils';
@@ -44,17 +55,23 @@ interface ScheduleViewProps {
   onAddDDay: (item: Omit<CustomDDay, 'id'>) => void;
   onDeleteDDay: (id: string) => void;
   onQuickAddSubjectTodo: (subject: string) => void;
+  onSaveCustomCell?: (day: number, period: number, override: CustomTimetableOverride) => void;
+  onResetCustomCell?: (day: number, period: number) => void;
+  onShowToast?: (message: string) => void;
 }
 
-const PERIOD_TIMES: Record<number, string> = {
-  1: '08:40 - 09:30',
-  2: '09:40 - 10:30',
-  3: '10:40 - 11:30',
-  4: '11:40 - 12:30',
-  5: '13:20 - 14:10',
-  6: '14:20 - 15:10',
-  7: '15:20 - 16:10',
-};
+function getPeriodTimeRange(level: UserProfile['school']['level'], period: number): string {
+  const classMin = level === '초등학교' ? 40 : level === '중학교' ? 45 : 50;
+  const startBase = level === '초등학교' ? 9 * 60 : level === '중학교' ? 8 * 60 + 50 : 8 * 60 + 40;
+  let cursor = startBase;
+  for (let p = 1; p < period; p++) {
+    cursor += classMin + (p === 4 ? 50 : 10);
+  }
+  const end = cursor + classMin;
+  const fmt = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  return `${fmt(cursor)} - ${fmt(end)}`;
+}
 
 const WEEKDAYS = [
   { key: 1, label: '월' },
@@ -152,6 +169,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onAddDDay,
   onDeleteDDay,
   onQuickAddSubjectTodo,
+  onSaveCustomCell,
+  onResetCustomCell,
+  onShowToast,
 }) => {
   const [subTab, setSubTab] = useState<'timetable' | 'calendar'>(initialSubTab);
 
@@ -159,11 +179,98 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     setSubTab(initialSubTab);
   }, [initialSubTab]);
 
-  // Timetable cell detail sheet
+  // Timetable cell detail & custom edit sheet
   const [selectedCell, setSelectedCell] = useState<{
+    dayKey: number;
     dayLabel: string;
     cell: TimetableCell;
   } | null>(null);
+  const [isEditingCell, setIsEditingCell] = useState(false);
+  const [editSubject, setEditSubject] = useState('');
+  const [editRoom, setEditRoom] = useState('');
+  const [editTeacher, setEditTeacher] = useState('');
+  const [editMemo, setEditMemo] = useState('');
+  const [sharingCard, setSharingCard] = useState(false);
+
+  // Week selector for checking previous / current / next week's exact NEIS timetable
+  const [weekOffset, setWeekOffset] = useState<number>(0);
+  const [otherWeekTimetable, setOtherWeekTimetable] = useState<WeeklyTimetable | null>(null);
+  const [otherWeekLoading, setOtherWeekLoading] = useState<boolean>(false);
+
+  const selectedWeekBase = useMemo(() => addDays(new Date(), weekOffset * 7), [weekOffset]);
+  const selectedWeekDates = useMemo(() => getWeekDates(selectedWeekBase).slice(0, 5), [selectedWeekBase]);
+  const weekRangeLabel = `${selectedWeekDates[0].getMonth() + 1}.${selectedWeekDates[0].getDate()} ~ ${selectedWeekDates[4].getMonth() + 1}.${selectedWeekDates[4].getDate()}`;
+
+  useEffect(() => {
+    if (weekOffset === 0) {
+      setOtherWeekTimetable(null);
+      setOtherWeekLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setOtherWeekLoading(true);
+    void schoolService
+      .fetchWeeklyTimetable(profile.school, profile.grade, profile.classNum, selectedWeekBase, {
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setOtherWeekTimetable(res.data);
+          setOtherWeekLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setOtherWeekLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [weekOffset, profile.school, profile.grade, profile.classNum, selectedWeekBase]);
+
+  const activeTimetable = weekOffset === 0 ? timetable : otherWeekTimetable;
+
+  const openCellSheet = (dayKey: number, dayLabel: string, cell: TimetableCell, startEdit = false) => {
+    setSelectedCell({ dayKey, dayLabel, cell });
+    setEditSubject(cell.subject || '');
+    setEditRoom(cell.room || '');
+    setEditTeacher(cell.teacher || '');
+    setEditMemo(cell.memo || '');
+    setIsEditingCell(startEdit);
+  };
+
+  const handleSaveEditCell = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCell || !editSubject.trim()) return;
+    const nextOverride: CustomTimetableOverride = {
+      subject: editSubject.trim(),
+      room: editRoom.trim() || undefined,
+      teacher: editTeacher.trim() || undefined,
+      memo: editMemo.trim() || undefined,
+    };
+    onSaveCustomCell?.(selectedCell.dayKey, selectedCell.cell.period, nextOverride);
+    setSelectedCell({
+      ...selectedCell,
+      cell: {
+        ...selectedCell.cell,
+        ...nextOverride,
+        isCustom: true,
+      },
+    });
+    setIsEditingCell(false);
+  };
+
+  const handleExportTimetable = async () => {
+    if (!timetable || sharingCard) return;
+    setSharingCard(true);
+    try {
+      const mode = await exportTimetableShareCard(profile, timetable);
+      onShowToast?.(mode === 'shared' ? '시간표 카드를 공유했어요' : '시간표 이미지 카드를 저장했어요');
+    } catch {
+      onShowToast?.('이미지 저장 중 오류가 발생했어요');
+    } finally {
+      setSharingCard(false);
+    }
+  };
 
   // Academic Calendar state
   const now = new Date();
@@ -415,7 +522,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     });
   };
 
-  const maxPeriod = Math.max(timetable?.maxPeriod ?? 6, 5);
+  const maxPeriod = Math.max(activeTimetable?.maxPeriod ?? 6, 5);
   const periodRows = Array.from({ length: maxPeriod }, (_, i) => i + 1);
 
   return (
@@ -430,7 +537,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               {profile.school.schoolName} {profile.grade}학년 {profile.classNum}반
             </p>
           </div>
-          {subTab === 'calendar' && (
+          {subTab === 'calendar' ? (
             <button
               type="button"
               onClick={() => setDdaySheetOpen(true)}
@@ -439,6 +546,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <Plus className="w-4 h-4" />
               <span>D-Day 추가</span>
             </button>
+          ) : (
+            timetable &&
+            timetable.maxPeriod > 0 && (
+              <button
+                type="button"
+                onClick={handleExportTimetable}
+                disabled={sharingCard}
+                className="h-[38px] px-3 rounded-xl bg-white dark:bg-[#1E1E1E] text-[#333D4B] dark:text-[#E5E8EB] text-[12.5px] font-bold flex items-center gap-1.5 shadow-xs dark:shadow-none active:scale-95 transition-transform disabled:opacity-50"
+              >
+                <Share2 className="w-3.5 h-3.5 text-[#3182F6]" />
+                <span>카드 저장</span>
+              </button>
+            )
           )}
         </div>
 
@@ -472,24 +592,78 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       <div className="px-4 md:px-2 mt-2">
         {subTab === 'timetable' ? (
           <div className="space-y-3 animate-tab-enter">
-            {timetable && timetable.maxPeriod === 0 ? (
+            {/* Week Selector & Refresh Bar */}
+            <div className="bg-white dark:bg-[#1E1E1E] rounded-2xl px-3 py-2 shadow-[0_2px_10px_rgba(0,0,0,0.025)] dark:shadow-none flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setWeekOffset((w) => w - 1)}
+                aria-label="이전 주 시간표"
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-[#4E5968] dark:text-[#B0B8C1] hover:bg-[#F2F4F6] dark:hover:bg-[#2A2A2D] active:scale-90 transition-all"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[13.5px] font-bold text-[#191F28] dark:text-[#F2F4F6] tabular-nums">
+                  {weekRangeLabel}
+                </span>
+                {weekOffset !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setWeekOffset(0)}
+                    className="px-2 py-0.5 rounded-md bg-[#EBF3FE] dark:bg-[#1B2B44] text-[11px] font-bold text-[#3182F6]"
+                  >
+                    이번 주
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1">
+                {weekOffset === 0 && onRefreshTimetable && (
+                  <button
+                    type="button"
+                    onClick={() => onRefreshTimetable()}
+                    disabled={timetableRefreshing}
+                    aria-label="시간표 새로고침"
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-[#6B7684] dark:text-[#98A2B3] hover:bg-[#F2F4F6] dark:hover:bg-[#2A2A2D] active:scale-90 transition-all disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${timetableRefreshing ? 'animate-spin text-[#3182F6]' : ''}`} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWeekOffset((w) => w + 1)}
+                  aria-label="다음 주 시간표"
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-[#4E5968] dark:text-[#B0B8C1] hover:bg-[#F2F4F6] dark:hover:bg-[#2A2A2D] active:scale-90 transition-all"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {otherWeekLoading ? (
+              <section className="bg-white dark:bg-[#1E1E1E] rounded-3xl p-10 flex flex-col items-center justify-center gap-2 text-[#8B95A1]">
+                <Loader2 className="w-5 h-5 animate-spin text-[#3182F6]" />
+                <p className="text-[13px] font-medium">해당 주간 나이스 시간표를 불러오고 있어요</p>
+              </section>
+            ) : activeTimetable && activeTimetable.maxPeriod === 0 ? (
               <section className="bg-white dark:bg-[#1E1E1E] rounded-3xl p-8 text-center shadow-[0_2px_14px_rgba(0,0,0,0.035)] dark:shadow-none">
                 <p className="text-[15.5px] font-bold text-[#191F28] dark:text-[#F2F4F6]">
-                  이번 주 등록된 나이스 시간표가 없어요
+                  선택한 주간에 등록된 나이스 시간표가 없어요
                 </p>
                 <p className="mt-1.5 text-[13px] text-[#8B95A1]">
-                  방학·시험 기간이거나 학교에서 아직 해당 주간 시간표를 등록하지 않았습니다.
+                  방학·시험 기간이거나 학교에서 아직 해당 주간 시간표를 등록하지 않았습니다. 좌우 화살표로 다른 주간을 확인해 보세요.
                 </p>
               </section>
             ) : (
               <>
-                {timetable?.isStale && (
+                {activeTimetable?.isStale && (
                   <StaleDataBadge
                     refreshing={timetableRefreshing}
                     onRefresh={() => onRefreshTimetable?.()}
                   />
                 )}
-                {timetable?.source === 'sample' && (
+                {activeTimetable?.source === 'sample' && (
                   <div className="px-4 py-3 rounded-2xl bg-[#FFF6E5] dark:bg-[#352815] text-[12.5px] font-medium text-[#A85A00] dark:text-[#FFC466] leading-relaxed">
                     현재 미리보기 네트워크에서 나이스 시간표 서버 접속이 제한되어 임시 시간표가 표시되고 있어요. 실제 배포 환경에서는 {profile.school.schoolName}의 실시간 시간표가 자동으로 불러와집니다.
                   </div>
@@ -499,18 +673,33 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     <div className="text-center text-[11px] font-semibold text-[#8B95A1] py-1.5">
                       교시
                     </div>
-                    {WEEKDAYS.map((d) => {
-                      const isToday = d.key === todayWeekday;
+                    {WEEKDAYS.map((d, idx) => {
+                      const isToday = weekOffset === 0 && d.key === todayWeekday;
+                      const holidayName = activeTimetable?.dayHolidays?.[d.key];
+                      const dayNum = selectedWeekDates[idx]?.getDate();
                       return (
                         <div
                           key={d.key}
-                          className={`text-center py-1.5 rounded-xl text-[13px] font-bold ${
+                          className={`text-center py-1 rounded-xl ${
                             isToday
                               ? 'bg-[#3182F6] text-white'
-                              : 'text-[#4E5968] dark:text-[#B0B8C1]'
+                              : holidayName
+                                ? 'bg-[#FFF0F1] dark:bg-[#331B1E] text-[#F04452]'
+                                : 'text-[#4E5968] dark:text-[#B0B8C1]'
                           }`}
                         >
-                          {d.label}
+                          <div className="text-[13px] font-bold leading-tight">{d.label}</div>
+                          <div
+                            className={`text-[10px] font-medium tabular-nums ${
+                              isToday
+                                ? 'text-white/80'
+                                : holidayName
+                                  ? 'text-[#F04452]'
+                                  : 'text-[#8B95A1]'
+                            }`}
+                          >
+                            {holidayName ? holidayName : dayNum}
+                          </div>
                         </div>
                       );
                     })}
@@ -527,22 +716,49 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         </div>
 
                         {WEEKDAYS.map((d) => {
-                          const cell = timetable?.days[d.key]?.find(
+                          const cell = activeTimetable?.days[d.key]?.find(
                             (c) => c.period === period
                           );
-                          const isTodayCol = d.key === todayWeekday;
+                          const holidayName = activeTimetable?.dayHolidays?.[d.key];
+                          const isTodayCol = weekOffset === 0 && d.key === todayWeekday;
                           const isCurrentNow = isTodayCol && currentPeriod === period;
 
                           if (!cell) {
+                            if (holidayName) {
+                              return (
+                                <div
+                                  key={`${d.key}-${period}`}
+                                  className="h-[56px] md:h-[68px] rounded-xl bg-[#FFF5F5]/70 dark:bg-[#2A1B1D]/50 flex items-center justify-center"
+                                >
+                                  {period === 1 && (
+                                    <span className="text-[11px] font-bold text-[#F04452]/80">
+                                      휴업
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            }
                             return (
-                              <div
+                              <button
                                 key={`${d.key}-${period}`}
-                                className={`h-[56px] md:h-[68px] rounded-xl ${
+                                type="button"
+                                onClick={() =>
+                                  openCellSheet(
+                                    d.key,
+                                    d.label,
+                                    { period, subject: '', room: '' },
+                                    true
+                                  )
+                                }
+                                aria-label={`${d.label}요일 ${period}교시 과목 추가`}
+                                className={`h-[56px] md:h-[68px] rounded-xl flex items-center justify-center transition-colors group ${
                                   isTodayCol
-                                    ? 'bg-[#F5F9FF] dark:bg-[#192334]/60'
-                                    : 'bg-[#F9FAFB] dark:bg-[#232326]/60'
+                                    ? 'bg-[#F5F9FF] dark:bg-[#192334]/60 hover:bg-[#EBF3FE] dark:hover:bg-[#1D2D44]'
+                                    : 'bg-[#F9FAFB] dark:bg-[#232326]/60 hover:bg-[#F2F4F6] dark:hover:bg-[#2B2B2E]'
                                 }`}
-                              />
+                              >
+                                <Plus className="w-3.5 h-3.5 text-[#D1D6DB] dark:text-[#48484A] opacity-0 group-hover:opacity-100 transition-opacity" />
+                              </button>
                             );
                           }
 
@@ -550,8 +766,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                             <button
                               key={`${d.key}-${period}`}
                               type="button"
-                              onClick={() => setSelectedCell({ dayLabel: d.label, cell })}
-                              className={`h-[56px] md:h-[68px] px-1 md:px-2 rounded-xl flex flex-col items-center justify-center text-center transition-all active:scale-95 ${
+                              onClick={() => openCellSheet(d.key, d.label, cell, false)}
+                              className={`relative h-[56px] md:h-[68px] px-1 md:px-2 rounded-xl flex flex-col items-center justify-center text-center transition-all active:scale-95 ${
                                 isCurrentNow
                                   ? 'bg-[#3182F6] text-white ring-2 ring-[#3182F6]/30 shadow-sm'
                                   : isTodayCol
@@ -559,6 +775,14 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                     : getSubjectTone(cell.subject)
                               }`}
                             >
+                              {cell.isCustom && (
+                                <span
+                                  aria-label="직접 수정한 수업"
+                                  className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                                    isCurrentNow ? 'bg-white' : 'bg-[#3182F6]'
+                                  }`}
+                                />
+                              )}
                               <span className="text-[12px] md:text-[13.5px] font-bold leading-tight line-clamp-2 break-keep">
                                 {cell.subject}
                               </span>
@@ -572,8 +796,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
                 <p className="px-2 text-[12px] text-[#8B95A1] text-center leading-relaxed">
                   {timetable?.isPartialWithoutKey
-                    ? '나이스 실시간 시간표(기본 1~5교시)가 표시되고 있어요. 과목 칸을 탭하면 메모를 추가할 수 있어요.'
-                    : '과목 칸을 탭하면 교실 정보와 수업 시간 확인, 준비물 메모 추가가 가능해요.'}
+                    ? '나이스 실시간 시간표(기본 1~5교시)가 표시되고 있어요. 과목 칸을 탭해 선택과목 수정이나 메모 추가가 가능해요.'
+                    : '과목 칸이나 빈 칸을 탭하면 선택과목·이동교실 수정 및 준비물 메모 추가가 가능해요.'}
                 </p>
               </>
             )}
@@ -987,38 +1211,75 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         )}
       </div>
 
-      {/* Period Detail Bottom Sheet */}
+      {/* Period Detail & Custom Edit Bottom Sheet */}
       <BottomSheet
         open={Boolean(selectedCell)}
-        onClose={() => setSelectedCell(null)}
+        onClose={() => {
+          setSelectedCell(null);
+          setIsEditingCell(false);
+        }}
         title={
           selectedCell
             ? `${selectedCell.dayLabel}요일 ${selectedCell.cell.period}교시`
             : undefined
         }
         footer={
-          selectedCell && (
-            <button
-              type="button"
-              onClick={() => {
-                onQuickAddSubjectTodo(selectedCell.cell.subject);
-                setSelectedCell(null);
-              }}
-              className="w-full h-[50px] rounded-2xl bg-[#3182F6] text-white text-[15px] font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
-            >
-              <PlusCircle className="w-[18px] h-[18px]" />
-              <span>{selectedCell.cell.subject} 수행평가·준비물 메모 추가</span>
-            </button>
+          selectedCell &&
+          !isEditingCell &&
+          selectedCell.cell.subject && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEditingCell(true)}
+                className="h-[50px] px-4 rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[#333D4B] dark:text-[#E5E8EB] text-[14px] font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+              >
+                <Pencil className="w-4 h-4" />
+                <span>수정</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onQuickAddSubjectTodo(selectedCell.cell.subject);
+                  setSelectedCell(null);
+                }}
+                className="flex-1 h-[50px] rounded-2xl bg-[#3182F6] text-white text-[14.5px] font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+              >
+                <PlusCircle className="w-[18px] h-[18px]" />
+                <span>{selectedCell.cell.subject} 준비물·할 일 추가</span>
+              </button>
+            </div>
           )
         }
       >
-        {selectedCell && (
+        {selectedCell && !isEditingCell ? (
           <div className="space-y-4">
-            <div>
-              <p className="text-[13px] font-semibold text-[#3182F6]">과목</p>
-              <h3 className="mt-1 text-[22px] font-extrabold text-[#191F28] dark:text-[#F2F4F6]">
-                {selectedCell.cell.subject}
-              </h3>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="text-[13px] font-semibold text-[#3182F6]">과목</p>
+                  {selectedCell.cell.isCustom && (
+                    <span className="px-2 py-0.5 rounded-md bg-[#EBF3FE] dark:bg-[#1B2B44] text-[11px] font-bold text-[#3182F6]">
+                      직접 수정됨
+                    </span>
+                  )}
+                </div>
+                <h3 className="mt-1 text-[22px] font-extrabold text-[#191F28] dark:text-[#F2F4F6]">
+                  {selectedCell.cell.subject}
+                </h3>
+              </div>
+              {selectedCell.cell.isCustom && onResetCustomCell && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetCustomCell(selectedCell.dayKey, selectedCell.cell.period);
+                    setSelectedCell(null);
+                  }}
+                  className="h-8 px-2.5 rounded-xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[12px] font-semibold text-[#6B7684] dark:text-[#98A2B3] flex items-center gap-1 active:scale-95 transition-transform"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>원본 복구</span>
+                </button>
+              )}
             </div>
 
             <div className="bg-[#F9FAFB] dark:bg-[#262629] rounded-2xl p-4 space-y-2.5 text-[14px]">
@@ -1028,7 +1289,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   수업 시간
                 </span>
                 <span className="font-semibold text-[#191F28] dark:text-[#F2F4F6] tabular-nums">
-                  {PERIOD_TIMES[selectedCell.cell.period] || '정규 수업'}
+                  {getPeriodTimeRange(profile.school.level, selectedCell.cell.period)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -1040,9 +1301,102 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   {selectedCell.cell.room || `${profile.grade}-${profile.classNum} 교실`}
                 </span>
               </div>
+              {selectedCell.cell.teacher && (
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-[#6B7684] dark:text-[#98A2B3]">
+                    <User className="w-4 h-4" />
+                    선생님
+                  </span>
+                  <span className="font-semibold text-[#191F28] dark:text-[#F2F4F6]">
+                    {selectedCell.cell.teacher}
+                  </span>
+                </div>
+              )}
+              {selectedCell.cell.memo && (
+                <div className="pt-2 border-t border-[#E5E8EB]/60 dark:border-[#343438] flex items-start gap-2">
+                  <StickyNote className="w-4 h-4 text-[#3182F6] shrink-0 mt-0.5" />
+                  <p className="text-[13px] text-[#4E5968] dark:text-[#C5CCD4] leading-relaxed">
+                    {selectedCell.cell.memo}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
-        )}
+        ) : selectedCell && isEditingCell ? (
+          <form onSubmit={handleSaveEditCell} className="space-y-3.5">
+            <div>
+              <label className="block text-[12.5px] font-semibold text-[#4E5968] dark:text-[#B0B8C1] mb-1">
+                과목명 (선택과목·이동수업)
+              </label>
+              <input
+                type="text"
+                required
+                value={editSubject}
+                onChange={(e) => setEditSubject(e.target.value)}
+                placeholder="예: 물리학Ⅰ, 일본어, 방과후 수학"
+                className="w-full h-[46px] px-3.5 rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[15px] text-[#191F28] dark:text-[#F2F4F6] placeholder:text-[#8B95A1] focus:outline-none focus:ring-2 focus:ring-[#3182F6]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[12.5px] font-semibold text-[#4E5968] dark:text-[#B0B8C1] mb-1">
+                  교실 위치
+                </label>
+                <input
+                  type="text"
+                  value={editRoom}
+                  onChange={(e) => setEditRoom(e.target.value)}
+                  placeholder="예: 4층 과학실"
+                  className="w-full h-[44px] px-3.5 rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[14px] text-[#191F28] dark:text-[#F2F4F6] placeholder:text-[#8B95A1] focus:outline-none focus:ring-2 focus:ring-[#3182F6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[12.5px] font-semibold text-[#4E5968] dark:text-[#B0B8C1] mb-1">
+                  선생님 (선택)
+                </label>
+                <input
+                  type="text"
+                  value={editTeacher}
+                  onChange={(e) => setEditTeacher(e.target.value)}
+                  placeholder="예: 김OO 선생님"
+                  className="w-full h-[44px] px-3.5 rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[14px] text-[#191F28] dark:text-[#F2F4F6] placeholder:text-[#8B95A1] focus:outline-none focus:ring-2 focus:ring-[#3182F6]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[12.5px] font-semibold text-[#4E5968] dark:text-[#B0B8C1] mb-1">
+                간단 메모 (선택)
+              </label>
+              <input
+                type="text"
+                value={editMemo}
+                onChange={(e) => setEditMemo(e.target.value)}
+                placeholder="예: 체육복 지참, 프린트물 가져오기"
+                className="w-full h-[44px] px-3.5 rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[14px] text-[#191F28] dark:text-[#F2F4F6] placeholder:text-[#8B95A1] focus:outline-none focus:ring-2 focus:ring-[#3182F6]"
+              />
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!selectedCell.cell.subject) {
+                    setSelectedCell(null);
+                  }
+                  setIsEditingCell(false);
+                }}
+                className="h-[48px] px-4 rounded-2xl bg-[#F2F4F6] dark:bg-[#2A2A2D] text-[#4E5968] dark:text-[#B0B8C1] text-[14px] font-bold"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-[48px] rounded-2xl bg-[#3182F6] hover:bg-[#1B64DA] text-white text-[15px] font-bold active:scale-[0.98] transition-all"
+              >
+                내 시간표에 저장
+              </button>
+            </div>
+          </form>
+        ) : null}
       </BottomSheet>
 
       {/* Add Custom D-Day Sheet */}

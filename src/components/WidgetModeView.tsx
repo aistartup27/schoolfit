@@ -86,7 +86,7 @@ export const WidgetModeView: React.FC<WidgetModeViewProps> = ({
         <header className="flex items-center justify-between px-1">
           <div>
             <p className="text-[11.5px] font-bold text-[#3182F6] tabular-nums">
-              스쿨핏 위젯 · {formatKoreanDate(new Date())}
+              스쿨데이 위젯 · {formatKoreanDate(new Date())}
             </p>
             <h1 className="text-[17px] font-extrabold text-[#191F28] dark:text-[#F2F4F6]">
               {profile.school.schoolName} {profile.grade}-{profile.classNum}
