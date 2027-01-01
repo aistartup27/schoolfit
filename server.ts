@@ -2041,12 +2041,14 @@ async function queryNearbySchoolsViaPhoton(
   }
 }
 
+const DEFAULT_NEIS_API_KEY = '0035bf854e5149fbaec37db2d281bb02';
+
 function getEffectiveNeisKey(): string {
   const envKey = process.env.NEIS_API_KEY?.trim().replace(/^["']+|["']+$/g, '').trim();
   if (envKey && /^[a-zA-Z0-9_-]{8,64}$/.test(envKey)) {
     return envKey;
   }
-  return '';
+  return DEFAULT_NEIS_API_KEY;
 }
 
 interface ResolvedNeisSchool {
