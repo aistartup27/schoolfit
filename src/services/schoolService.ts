@@ -162,6 +162,138 @@ export function peekMonthMeals(
   };
 }
 
+const NEIS_BROWSER_KEY = '0035bf854e5149fbaec37db2d281bb02';
+const NEIS_DIRECT_BASE = 'https://open.neis.go.kr/hub';
+const HOLIDAY_SUBJECT_RE =
+  /^(?:신정|설날|설연휴|추석|추석연휴|삼일절|3\.1절|어린이날|현충일|광복절|개천절|한글날|성탄절|크리스마스|부처님오신날|석가탄신일|대체공휴일|임시공휴일|공휴일|재량휴업일?|토요휴업일?|개교기념일|겨울방학|여름방학|봄방학|학년말방학|휴업일|휴일)$/;
+
+async function fetchDirectNeisTimetable(
+  school: SchoolInfo,
+  grade: number,
+  classNum: number,
+  weekDates: string[],
+  signal?: AbortSignal
+): Promise<WeeklyTimetable | null> {
+  if (!/^[A-Z][0-9]{2}$/.test(school.atptCode) || !/^[0-9]{6,10}$/.test(school.schoolCode)) {
+    return null;
+  }
+  const endpoint =
+    school.level === '초등학교'
+      ? 'elsTimetable'
+      : school.level === '중학교'
+        ? 'misTimetable'
+        : 'hisTimetable';
+
+  const fetchPage = async (pageIndex: number) => {
+    const params = new URLSearchParams({
+      KEY: NEIS_BROWSER_KEY,
+      Type: 'json',
+      pIndex: String(pageIndex),
+      pSize: '100',
+      ATPT_OFCDC_SC_CODE: school.atptCode,
+      SD_SCHUL_CODE: school.schoolCode,
+      GRADE: String(grade),
+      CLASS_NM: String(classNum),
+      TI_FROM_YMD: weekDates[0],
+      TI_TO_YMD: weekDates[weekDates.length - 1],
+    });
+    const resp = await fetch(`${NEIS_DIRECT_BASE}/${endpoint}?${params.toString()}`, { signal });
+    if (!resp.ok) throw new Error(`HTTP_${resp.status}`);
+    return (await resp.json()) as Record<string, unknown>;
+  };
+
+  try {
+    const json = await fetchPage(1);
+    const tableNode = json?.[endpoint] as
+      | Array<{ head?: Array<{ list_total_count?: number }>; row?: Record<string, string>[] }>
+      | undefined;
+    const rows = tableNode?.[1]?.row;
+    const totalCount = Number(tableNode?.[0]?.head?.[0]?.list_total_count || 0);
+    const resultCode = (json?.RESULT as { CODE?: string } | undefined)?.CODE;
+
+    const days: WeeklyTimetable['days'] = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+    const dayHolidays: Record<number, string> = {};
+    let maxPeriod = 0;
+
+    const appendRows = (list: Record<string, string>[]) => {
+      for (const row of list) {
+        const ymd = row.ALL_TI_YMD || '';
+        if (ymd.length !== 8) continue;
+        const d = new Date(
+          Number(ymd.slice(0, 4)),
+          Number(ymd.slice(4, 6)) - 1,
+          Number(ymd.slice(6, 8))
+        );
+        const weekday = d.getDay();
+        const period = parseInt(row.PERIO || '0', 10);
+        if (weekday < 1 || weekday > 5 || period < 1 || period > 10) continue;
+        const rawSubject = (row.ITRT_CNTNT || '')
+          .replace(/^[-*\s]+/, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!rawSubject) continue;
+        if (HOLIDAY_SUBJECT_RE.test(rawSubject)) {
+          if (!dayHolidays[weekday]) dayHolidays[weekday] = rawSubject;
+          continue;
+        }
+        maxPeriod = Math.max(maxPeriod, period);
+        const existing = days[weekday].find((c) => c.period === period);
+        if (!existing) {
+          days[weekday].push({
+            period,
+            subject: rawSubject,
+            room: row.CLRM_NM ? `${row.CLRM_NM}반` : `${grade}-${classNum} 교실`,
+          });
+        } else {
+          const parts = existing.subject.split(' / ');
+          if (!parts.includes(rawSubject) && parts.length < 3) {
+            existing.subject = `${existing.subject} / ${rawSubject}`;
+          }
+        }
+      }
+    };
+
+    if (Array.isArray(rows)) {
+      appendRows(rows);
+      if (totalCount > 100) {
+        const extraPages = Math.min(3, Math.ceil(totalCount / 100));
+        for (let p = 2; p <= extraPages; p++) {
+          try {
+            const nextJson = await fetchPage(p);
+            const nextNode = nextJson?.[endpoint] as
+              | Array<{ row?: Record<string, string>[] }>
+              | undefined;
+            if (Array.isArray(nextNode?.[1]?.row)) {
+              appendRows(nextNode[1].row);
+            }
+          } catch {
+            break;
+          }
+        }
+      }
+    } else if (resultCode !== 'INFO-200') {
+      return null;
+    }
+
+    Object.keys(days).forEach((k) => {
+      days[Number(k)].sort((a, b) => a.period - b.period);
+      if (days[Number(k)].length > 0 && dayHolidays[Number(k)]) {
+        delete dayHolidays[Number(k)];
+      }
+    });
+
+    return {
+      days,
+      ...(Object.keys(dayHolidays).length > 0 ? { dayHolidays } : {}),
+      maxPeriod,
+      source: 'neis',
+      isPartialWithoutKey: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function peekWeeklyTimetable(
   school: SchoolInfo,
   grade: number,
@@ -169,7 +301,7 @@ export function peekWeeklyTimetable(
   baseDate: Date
 ): ServiceResult<WeeklyTimetable> | null {
   const weekStart = toNeisDate(getWeekDates(baseDate)[0]);
-  const key = buildSchoolCacheKey('timetable', school.schoolCode, `v3-${grade}-${classNum}-${weekStart}`);
+  const key = buildSchoolCacheKey('timetable', school.schoolCode, `v4-${grade}-${classNum}-${weekStart}`);
   const entry = readSwrCache<WeeklyTimetable>(key);
   if (!entry?.data || entry.data.isPartialWithoutKey) return null;
   return {
@@ -557,7 +689,7 @@ export async function fetchWeeklyTimetable(
   const cacheKey = buildSchoolCacheKey(
     'timetable',
     school.schoolCode,
-    `v3-${grade}-${classNum}-${weekStart}`
+    `v4-${grade}-${classNum}-${weekStart}`
   );
   const rawCached = options?.forceRefresh ? null : readSwrCache<WeeklyTimetable>(cacheKey);
   const cached = rawCached?.data?.isPartialWithoutKey ? null : rawCached;
@@ -565,40 +697,67 @@ export async function fetchWeeklyTimetable(
 
   const fetchFresh = async (): Promise<ServiceResult<WeeklyTimetable>> =>
     dedupeInFlight(cacheKey, async () => {
-      const params = new URLSearchParams({
-        level: school.level,
-        atptCode: school.atptCode,
-        schoolCode: school.schoolCode,
-        schoolName: school.schoolName,
-        grade: String(grade),
-        classNum: String(classNum),
-        dates: weekDates.join(','),
-      });
-      if (options?.forceRefresh) {
-        params.set('refresh', '1');
+      // 1) Try backend proxy first
+      try {
+        const params = new URLSearchParams({
+          level: school.level,
+          atptCode: school.atptCode,
+          schoolCode: school.schoolCode,
+          schoolName: school.schoolName,
+          grade: String(grade),
+          classNum: String(classNum),
+          dates: weekDates.join(','),
+        });
+        if (options?.forceRefresh) {
+          params.set('refresh', '1');
+        }
+
+        const res = await fetchWithRetry<{
+          data: WeeklyTimetable;
+          source: 'neis';
+          code?: string;
+        }>(`/api/neis/timetable?${params.toString()}`, {
+          timeoutMs: REQUEST_TIMEOUT_MS,
+          retries: 1,
+          signal: options?.signal,
+        });
+
+        if (res?.data && !res.data.isPartialWithoutKey && res.data.maxPeriod > 0) {
+          writeSwrCache(cacheKey, res.data, 'neis');
+          return {
+            data: { ...res.data, isStale: false },
+            source: 'neis',
+            isStale: false,
+            cachedAt: Date.now(),
+            code: res.code,
+          };
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
+        // Backend proxy unavailable (e.g. overseas server blocked by NEIS) -> fall back to direct browser NEIS fetch
       }
 
-      const res = await fetchWithRetry<{
-        data: WeeklyTimetable;
-        source: 'neis';
-        code?: string;
-      }>(`/api/neis/timetable?${params.toString()}`, {
-        timeoutMs: REQUEST_TIMEOUT_MS,
-        retries: 3,
-        signal: options?.signal,
-      });
-
-      if (!res?.data) {
-        throw new Error('EMPTY_TIMETABLE');
+      // 2) Direct browser -> NEIS fetch (open.neis.go.kr supports CORS *, fast & reliable from Korea)
+      const directData = await fetchDirectNeisTimetable(
+        school,
+        grade,
+        classNum,
+        weekDates,
+        options?.signal
+      );
+      if (directData) {
+        writeSwrCache(cacheKey, directData, 'neis');
+        return {
+          data: { ...directData, isStale: false },
+          source: 'neis',
+          isStale: false,
+          cachedAt: Date.now(),
+        };
       }
-      writeSwrCache(cacheKey, res.data, 'neis');
-      return {
-        data: { ...res.data, isStale: false },
-        source: 'neis',
-        isStale: false,
-        cachedAt: Date.now(),
-        code: res.code,
-      };
+
+      throw new Error('EMPTY_TIMETABLE');
     });
 
   if (cached && isCacheFresh(cached, SWR_TTL.TIMETABLE_MS)) {

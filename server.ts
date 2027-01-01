@@ -14,8 +14,8 @@ const NEIS_BASE = 'https://open.neis.go.kr/hub';
 const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
 const PHOTON_BASE = 'https://photon.komoot.io/api';
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
-const FETCH_TIMEOUT_MS = 7500;
-const NEIS_CIRCUIT_COOLDOWN_MS = 60_000; // 1 minute
+const FETCH_TIMEOUT_MS = 12000;
+const NEIS_CIRCUIT_COOLDOWN_MS = 30_000; // 30 seconds
 let neisStatus: 'unknown' | 'up' | 'down' = 'unknown';
 let neisBlockedUntil = 0;
 let neisProbeInFlight: Promise<void> | null = null;
@@ -56,7 +56,7 @@ async function probeNeisHealth(): Promise<void> {
       const json = await fetchJsonWithTimeout(
         `${NEIS_BASE}/schoolInfo?${params.toString()}`,
         undefined,
-        4500,
+        9000,
         0
       );
       if (Array.isArray(json?.schoolInfo?.[1]?.row) && json.schoolInfo[1].row.length > 0) {
