@@ -276,7 +276,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </header>
 
-      <div className="px-5 md:px-2 space-y-5 mt-2 md:mt-7">
+      <div className="px-5 md:px-2 space-y-5 pt-3 md:pt-8">
         {/* Warm, Minimal Today Summary */}
         <section className="px-0.5">
           <p className="text-[13px] font-medium text-[#8B95A1] tabular-nums">
