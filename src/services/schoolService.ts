@@ -167,6 +167,71 @@ const NEIS_DIRECT_BASE = 'https://open.neis.go.kr/hub';
 const HOLIDAY_SUBJECT_RE =
   /^(?:신정|설날|설연휴|추석|추석연휴|삼일절|3\.1절|어린이날|현충일|광복절|개천절|한글날|성탄절|크리스마스|부처님오신날|석가탄신일|대체공휴일|임시공휴일|공휴일|재량휴업일?|토요휴업일?|개교기념일|겨울방학|여름방학|봄방학|학년말방학|휴업일|휴일)$/;
 
+const resolvedNeisCodeMemory = new Map<string, { atptCode: string; schoolCode: string }>();
+
+/**
+ * Resolves the TRUE official NEIS (atptCode, schoolCode) directly from open.neis.go.kr.
+ * Fixes schools selected from offline/OSM index (kr-schools.json) whose schoolCode is an OSM ID (e.g. 910301926 instead of 8011154).
+ */
+async function resolveDirectNeisCodes(
+  school: SchoolInfo,
+  signal?: AbortSignal
+): Promise<{ atptCode: string; schoolCode: string } | null> {
+  const cleanName = school.schoolName.replace(/\s+/g, '').trim();
+  if (!cleanName) return null;
+
+  const memKey = `${cleanName}:${school.atptCode || school.region || ''}`;
+  const inMem = resolvedNeisCodeMemory.get(memKey);
+  if (inMem) return inMem;
+
+  const storageKey = buildSchoolCacheKey('search', `neis_id_${cleanName}`, school.atptCode || school.region || 'KR');
+  const cached = readSwrCache<{ atptCode: string; schoolCode: string }>(storageKey);
+  if (cached?.data?.atptCode && cached?.data?.schoolCode) {
+    resolvedNeisCodeMemory.set(memKey, cached.data);
+    return cached.data;
+  }
+
+  try {
+    const params = new URLSearchParams({
+      KEY: NEIS_BROWSER_KEY,
+      Type: 'json',
+      pIndex: '1',
+      pSize: '10',
+      SCHUL_NM: school.schoolName.trim(),
+    });
+    if (/^[A-Z][0-9]{2}$/.test(school.atptCode)) {
+      params.set('ATPT_OFCDC_SC_CODE', school.atptCode);
+    }
+    const resp = await fetch(`${NEIS_DIRECT_BASE}/schoolInfo?${params.toString()}`, { signal });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as Record<string, unknown>;
+    const node = json?.schoolInfo as Array<{ row?: Record<string, string>[] }> | undefined;
+    const rows = node?.[1]?.row;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+
+    const exact =
+      rows.find(
+        (r) =>
+          String(r.SCHUL_NM || '').replace(/\s+/g, '') === cleanName &&
+          (!school.atptCode || r.ATPT_OFCDC_SC_CODE === school.atptCode)
+      ) ||
+      rows.find((r) => String(r.SCHUL_NM || '').replace(/\s+/g, '') === cleanName) ||
+      rows[0];
+
+    const atptCode = String(exact?.ATPT_OFCDC_SC_CODE || '').trim();
+    const schoolCode = String(exact?.SD_SCHUL_CODE || '').trim();
+    if (!/^[A-Z][0-9]{2}$/.test(atptCode) || !/^[0-9]{6,10}$/.test(schoolCode)) {
+      return null;
+    }
+    const resolved = { atptCode, schoolCode };
+    resolvedNeisCodeMemory.set(memKey, resolved);
+    writeSwrCache(storageKey, resolved, 'neis');
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchDirectNeisTimetable(
   school: SchoolInfo,
   grade: number,
@@ -174,7 +239,10 @@ async function fetchDirectNeisTimetable(
   weekDates: string[],
   signal?: AbortSignal
 ): Promise<WeeklyTimetable | null> {
-  if (!/^[A-Z][0-9]{2}$/.test(school.atptCode) || !/^[0-9]{6,10}$/.test(school.schoolCode)) {
+  const resolved = await resolveDirectNeisCodes(school, signal);
+  const atptCode = resolved?.atptCode || school.atptCode;
+  const schoolCode = resolved?.schoolCode || school.schoolCode;
+  if (!/^[A-Z][0-9]{2}$/.test(atptCode) || !/^[0-9]{6,10}$/.test(schoolCode)) {
     return null;
   }
   const endpoint =
@@ -190,8 +258,8 @@ async function fetchDirectNeisTimetable(
       Type: 'json',
       pIndex: String(pageIndex),
       pSize: '100',
-      ATPT_OFCDC_SC_CODE: school.atptCode,
-      SD_SCHUL_CODE: school.schoolCode,
+      ATPT_OFCDC_SC_CODE: atptCode,
+      SD_SCHUL_CODE: schoolCode,
       GRADE: String(grade),
       CLASS_NM: String(classNum),
       TI_FROM_YMD: weekDates[0],
@@ -300,7 +368,10 @@ async function fetchDirectNeisMonthMeals(
   month1Based: number,
   signal?: AbortSignal
 ): Promise<{ data: MealInfo[]; code?: string } | null> {
-  if (!/^[A-Z][0-9]{2}$/.test(school.atptCode) || !/^[0-9]{6,10}$/.test(school.schoolCode)) {
+  const resolved = await resolveDirectNeisCodes(school, signal);
+  const atptCode = resolved?.atptCode || school.atptCode;
+  const schoolCode = resolved?.schoolCode || school.schoolCode;
+  if (!/^[A-Z][0-9]{2}$/.test(atptCode) || !/^[0-9]{6,10}$/.test(schoolCode)) {
     return null;
   }
   try {
@@ -311,8 +382,8 @@ async function fetchDirectNeisMonthMeals(
       Type: 'json',
       pIndex: '1',
       pSize: '200',
-      ATPT_OFCDC_SC_CODE: school.atptCode,
-      SD_SCHUL_CODE: school.schoolCode,
+      ATPT_OFCDC_SC_CODE: atptCode,
+      SD_SCHUL_CODE: schoolCode,
       MLSV_FROM_YMD: `${year}${mm}01`,
       MLSV_TO_YMD: `${year}${mm}${String(lastDay).padStart(2, '0')}`,
     });
@@ -410,7 +481,10 @@ async function fetchDirectNeisScheduleRange(
   grade?: number,
   signal?: AbortSignal
 ): Promise<AcademicEvent[] | null> {
-  if (!/^[A-Z][0-9]{2}$/.test(school.atptCode) || !/^[0-9]{6,10}$/.test(school.schoolCode)) {
+  const resolved = await resolveDirectNeisCodes(school, signal);
+  const atptCode = resolved?.atptCode || school.atptCode;
+  const schoolCode = resolved?.schoolCode || school.schoolCode;
+  if (!/^[A-Z][0-9]{2}$/.test(atptCode) || !/^[0-9]{6,10}$/.test(schoolCode)) {
     return null;
   }
   try {
@@ -419,8 +493,8 @@ async function fetchDirectNeisScheduleRange(
       Type: 'json',
       pIndex: '1',
       pSize: '200',
-      ATPT_OFCDC_SC_CODE: school.atptCode,
-      SD_SCHUL_CODE: school.schoolCode,
+      ATPT_OFCDC_SC_CODE: atptCode,
+      SD_SCHUL_CODE: schoolCode,
       AA_FROM_YMD: fromYmd,
       AA_TO_YMD: toYmd,
     });
@@ -482,7 +556,7 @@ export function peekWeeklyTimetable(
   baseDate: Date
 ): ServiceResult<WeeklyTimetable> | null {
   const weekStart = toNeisDate(getWeekDates(baseDate)[0]);
-  const key = buildSchoolCacheKey('timetable', school.schoolCode, `v4-${grade}-${classNum}-${weekStart}`);
+  const key = buildSchoolCacheKey('timetable', school.schoolCode, `v5-${grade}-${classNum}-${weekStart}`);
   const entry = readSwrCache<WeeklyTimetable>(key);
   if (!entry?.data || entry.data.isPartialWithoutKey) return null;
   return {
@@ -884,7 +958,7 @@ export async function fetchWeeklyTimetable(
   const cacheKey = buildSchoolCacheKey(
     'timetable',
     school.schoolCode,
-    `v4-${grade}-${classNum}-${weekStart}`
+    `v5-${grade}-${classNum}-${weekStart}`
   );
   const rawCached = options?.forceRefresh ? null : readSwrCache<WeeklyTimetable>(cacheKey);
   const cached = rawCached?.data?.isPartialWithoutKey ? null : rawCached;
