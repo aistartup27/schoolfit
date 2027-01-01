@@ -169,9 +169,9 @@ export function peekWeeklyTimetable(
   baseDate: Date
 ): ServiceResult<WeeklyTimetable> | null {
   const weekStart = toNeisDate(getWeekDates(baseDate)[0]);
-  const key = buildSchoolCacheKey('timetable', school.schoolCode, `${grade}-${classNum}-${weekStart}`);
+  const key = buildSchoolCacheKey('timetable', school.schoolCode, `v3-${grade}-${classNum}-${weekStart}`);
   const entry = readSwrCache<WeeklyTimetable>(key);
-  if (!entry?.data) return null;
+  if (!entry?.data || entry.data.isPartialWithoutKey) return null;
   return {
     data: entry.data,
     source: entry.source === 'school_web' ? 'school_web' : 'neis',
@@ -557,9 +557,10 @@ export async function fetchWeeklyTimetable(
   const cacheKey = buildSchoolCacheKey(
     'timetable',
     school.schoolCode,
-    `${grade}-${classNum}-${weekStart}`
+    `v3-${grade}-${classNum}-${weekStart}`
   );
-  const cached = options?.forceRefresh ? null : readSwrCache<WeeklyTimetable>(cacheKey);
+  const rawCached = options?.forceRefresh ? null : readSwrCache<WeeklyTimetable>(cacheKey);
+  const cached = rawCached?.data?.isPartialWithoutKey ? null : rawCached;
   const lastKnownCache = readSwrCache<WeeklyTimetable>(cacheKey);
 
   const fetchFresh = async (): Promise<ServiceResult<WeeklyTimetable>> =>

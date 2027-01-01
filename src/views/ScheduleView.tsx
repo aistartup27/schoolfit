@@ -120,6 +120,7 @@ function getSubjectTone(subject: string): string {
   if (
     subject.includes('창체') ||
     subject.includes('창의') ||
+    subject.includes('체험') ||
     subject.includes('자율') ||
     subject.includes('동아리') ||
     subject.includes('진로') ||
@@ -1267,6 +1268,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <p className="text-[13px] font-semibold text-[#3182F6]">과목</p>
+                  {/(창체|창의|체험|자율|동아리|진로|봉사)/.test(selectedCell.cell.subject) && (
+                    <span className="px-2 py-0.5 rounded-md bg-[#ECFEFF] dark:bg-[#132F35] text-[11px] font-bold text-[#0E7490] dark:text-[#67E8F9]">
+                      창의적 체험활동(창체)
+                    </span>
+                  )}
                   {selectedCell.cell.isCustom && (
                     <span className="px-2 py-0.5 rounded-md bg-[#EBF3FE] dark:bg-[#1B2B44] text-[11px] font-bold text-[#3182F6]">
                       직접 수정됨
