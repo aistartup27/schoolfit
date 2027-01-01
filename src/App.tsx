@@ -559,6 +559,17 @@ export default function App() {
         homepageUrl: customUrl,
         signal: controller.signal,
         bypassCache: noticeReloadTick > 0,
+        revalidateOnMount: true,
+        onRevalidated: (fresh) => {
+          if (cancelled) return;
+          setNotices(fresh.data);
+          setNoticesSource(fresh.source);
+          setNoticeMeta({
+            homepageUrl: fresh.homepageUrl,
+            totalAvailable: fresh.totalAvailable,
+            latestDate: fresh.latestDate,
+          });
+        },
       })
       .then((res) => {
         if (cancelled) return;

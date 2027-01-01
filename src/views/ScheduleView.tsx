@@ -117,6 +117,16 @@ function getSubjectTone(subject: string): string {
   if (subject.includes('음악') || subject.includes('미술')) {
     return 'bg-[#FDF2F8] dark:bg-[#311A29] text-[#BE185D] dark:text-[#F9A8D4]';
   }
+  if (
+    subject.includes('창체') ||
+    subject.includes('창의') ||
+    subject.includes('자율') ||
+    subject.includes('동아리') ||
+    subject.includes('진로') ||
+    subject.includes('봉사')
+  ) {
+    return 'bg-[#ECFEFF] dark:bg-[#132F35] text-[#0E7490] dark:text-[#67E8F9]';
+  }
   return 'bg-[#F2F4F6] dark:bg-[#262629] text-[#333D4B] dark:text-[#D1D6DB]';
 }
 

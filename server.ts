@@ -2042,7 +2042,7 @@ async function queryNearbySchoolsViaPhoton(
 }
 
 function getEffectiveNeisKey(): string {
-  const envKey = process.env.NEIS_API_KEY?.trim();
+  const envKey = process.env.NEIS_API_KEY?.trim().replace(/^["']+|["']+$/g, '').trim();
   if (envKey && /^[a-zA-Z0-9_-]{8,64}$/.test(envKey)) {
     return envKey;
   }
@@ -4835,7 +4835,7 @@ async function createApp() {
       }
       const { atptCode, schoolCode } = resolved;
 
-      const cacheKey = `tt:v2:${level}:${atptCode}:${schoolCode}:${grade}:${classNum}:${weekDatesRaw.join(',')}:${apiKey ? 'k' : 'nk'}`;
+      const cacheKey = `tt:v3:${level}:${atptCode}:${schoolCode}:${grade}:${classNum}:${weekDatesRaw.join(',')}:${apiKey ? 'k' : 'nk'}`;
       const bypassCache = req.query.refresh === '1';
 
       const loadTimetable = async () => {
@@ -4904,6 +4904,64 @@ async function createApp() {
           }
         };
 
+        const fetchKeylessFullWeek = async () => {
+          // Without API key, NEIS limits pSize=5 per request.
+          // 1) Fetch each weekday (Mon-Fri) -> gets periods 1-5
+          // 2) Fetch weekly PERIO=6, 7, 8 -> gets all 6th, 7th, 8th periods (including 창체!) across Mon-Fri
+          const weekdayJobs = weekDatesRaw.map(async (ymd) => {
+            try {
+              const params = new URLSearchParams({
+                Type: 'json',
+                pIndex: '1',
+                pSize: '5',
+                ATPT_OFCDC_SC_CODE: atptCode,
+                SD_SCHUL_CODE: schoolCode,
+                GRADE: String(grade),
+                CLASS_NM: String(classNum),
+                ALL_TI_YMD: ymd,
+              });
+              const json = await fetchJsonWithTimeout(
+                `${NEIS_BASE}/${endpoint}?${params.toString()}`
+              );
+              const rows = json?.[endpoint]?.[1]?.row;
+              return Array.isArray(rows) ? rows : [];
+            } catch {
+              return [];
+            }
+          });
+
+          const latePeriodJobs = [6, 7, 8].map(async (perio) => {
+            try {
+              const params = new URLSearchParams({
+                Type: 'json',
+                pIndex: '1',
+                pSize: '5',
+                ATPT_OFCDC_SC_CODE: atptCode,
+                SD_SCHUL_CODE: schoolCode,
+                GRADE: String(grade),
+                CLASS_NM: String(classNum),
+                TI_FROM_YMD: weekDatesRaw[0],
+                TI_TO_YMD: weekDatesRaw[weekDatesRaw.length - 1],
+                PERIO: String(perio),
+              });
+              const json = await fetchJsonWithTimeout(
+                `${NEIS_BASE}/${endpoint}?${params.toString()}`
+              );
+              const rows = json?.[endpoint]?.[1]?.row;
+              return Array.isArray(rows) ? rows : [];
+            } catch {
+              return [];
+            }
+          });
+
+          const allResults = await Promise.all([...weekdayJobs, ...latePeriodJobs]);
+          allResults.forEach(appendRows);
+          if (maxPeriod > 0 || Object.keys(dayHolidays).length > 0) {
+            markNeisUp();
+          }
+        };
+
+        let fetchedWithKey = false;
         if (apiKey) {
           const fetchPage = async (pageIndex: number) => {
             const params = new URLSearchParams({
@@ -4923,73 +4981,48 @@ async function createApp() {
             )) as Record<string, unknown>;
           };
 
-          let json: Record<string, unknown> | null = null;
           try {
-            json = await fetchPage(1);
-          } catch (err) {
-            markNeisFailed();
-            throw err;
-          }
-          const tableNode = json?.[endpoint] as
-            | Array<{
-                head?: Array<{ list_total_count?: number }>;
-                row?: Record<string, string>[];
-              }>
-            | undefined;
-          const rows = tableNode?.[1]?.row;
-          const totalCount = Number(tableNode?.[0]?.head?.[0]?.list_total_count || 0);
-          const resultCode = (json?.RESULT as { CODE?: string } | undefined)?.CODE;
-          if (Array.isArray(rows)) {
-            markNeisUp();
-            appendRows(rows);
-            // Paginate if a high school week exceeds 100 rows
-            if (totalCount > 100) {
-              const extraPages = Math.min(3, Math.ceil(totalCount / 100));
-              for (let p = 2; p <= extraPages; p++) {
-                try {
-                  const nextJson = await fetchPage(p);
-                  const nextNode = nextJson?.[endpoint] as
-                    | Array<{ row?: Record<string, string>[] }>
-                    | undefined;
-                  if (Array.isArray(nextNode?.[1]?.row)) {
-                    appendRows(nextNode[1].row);
+            const json = await fetchPage(1);
+            const tableNode = json?.[endpoint] as
+              | Array<{
+                  head?: Array<{ list_total_count?: number }>;
+                  row?: Record<string, string>[];
+                }>
+              | undefined;
+            const rows = tableNode?.[1]?.row;
+            const totalCount = Number(tableNode?.[0]?.head?.[0]?.list_total_count || 0);
+            const resultCode = (json?.RESULT as { CODE?: string } | undefined)?.CODE;
+            if (Array.isArray(rows)) {
+              markNeisUp();
+              appendRows(rows);
+              fetchedWithKey = true;
+              if (totalCount > 100) {
+                const extraPages = Math.min(3, Math.ceil(totalCount / 100));
+                for (let p = 2; p <= extraPages; p++) {
+                  try {
+                    const nextJson = await fetchPage(p);
+                    const nextNode = nextJson?.[endpoint] as
+                      | Array<{ row?: Record<string, string>[] }>
+                      | undefined;
+                    if (Array.isArray(nextNode?.[1]?.row)) {
+                      appendRows(nextNode[1].row);
+                    }
+                  } catch {
+                    break;
                   }
-                } catch {
-                  break;
                 }
               }
+            } else if (resultCode === 'INFO-200') {
+              markNeisUp();
+              fetchedWithKey = true;
             }
-          } else if (resultCode === 'INFO-200') {
-            markNeisUp();
-          } else if (resultCode && resultCode.startsWith('ERROR-')) {
-            throw new Error(`NEIS_${resultCode}`);
+          } catch {
+            // Fall through to keyless full-week fetch below if API key failed or timed out
           }
-        } else {
-          // Without API key, NEIS limits pSize to 5 per request.
-          const dayResults = await Promise.all(
-            weekDatesRaw.map(async (ymd) => {
-              try {
-                const params = new URLSearchParams({
-                  Type: 'json',
-                  pIndex: '1',
-                  pSize: '5',
-                  ATPT_OFCDC_SC_CODE: atptCode,
-                  SD_SCHUL_CODE: schoolCode,
-                  GRADE: String(grade),
-                  CLASS_NM: String(classNum),
-                  ALL_TI_YMD: ymd,
-                });
-                const json = await fetchJsonWithTimeout(
-                  `${NEIS_BASE}/${endpoint}?${params.toString()}`
-                );
-                const rows = json?.[endpoint]?.[1]?.row;
-                return Array.isArray(rows) ? rows : [];
-              } catch {
-                return [];
-              }
-            })
-          );
-          dayResults.forEach(appendRows);
+        }
+
+        if (!fetchedWithKey) {
+          await fetchKeylessFullWeek();
         }
 
         Object.keys(days).forEach((k) => {
@@ -5005,7 +5038,7 @@ async function createApp() {
           ...(Object.keys(dayHolidays).length > 0 ? { dayHolidays } : {}),
           maxPeriod,
           source: 'neis',
-          isPartialWithoutKey: !apiKey && maxPeriod > 0,
+          isPartialWithoutKey: false,
         };
       };
 

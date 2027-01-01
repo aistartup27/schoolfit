@@ -864,6 +864,8 @@ export async function fetchNotices(
     homepageUrl?: string;
     signal?: AbortSignal;
     bypassCache?: boolean;
+    revalidateOnMount?: boolean;
+    onRevalidated?: (fresh: NoticesResult) => void;
   }
 ): Promise<NoticesResult> {
   const now = new Date();
@@ -888,11 +890,7 @@ export async function fetchNotices(
   const cached = options?.bypassCache ? null : readSwrCache<NoticesResult>(cacheKey);
   const lastKnownCache = readSwrCache<NoticesResult>(cacheKey);
 
-  if (cached && isCacheFresh(cached, SWR_TTL.NOTICE_MS)) {
-    return { ...cached.data, isStale: false };
-  }
-
-  try {
+  const fetchFresh = async (forceServerRefresh: boolean): Promise<NoticesResult> => {
     const params = new URLSearchParams({
       schoolName: school.schoolName,
       atptCode: school.atptCode,
@@ -901,7 +899,7 @@ export async function fetchNotices(
       to,
     });
     if (customUrl) params.set('homepageUrl', customUrl);
-    if (options?.bypassCache) params.set('refresh', '1');
+    if (forceServerRefresh) params.set('refresh', '1');
 
     const res = await fetchWithRetry<NoticesResult>(`/api/neis/notices?${params.toString()}`, {
       timeoutMs: 10000,
@@ -938,6 +936,30 @@ export async function fetchNotices(
       latestDate: null,
       isStale: false,
     };
+  };
+
+  if (
+    cached &&
+    cached.data.source === 'school_web' &&
+    isCacheFresh(cached, SWR_TTL.NOTICE_MS)
+  ) {
+    // Automatically revalidate in the background on initial mount so users always see latest notices
+    if (options?.revalidateOnMount && options?.onRevalidated) {
+      void fetchFresh(false)
+        .then((fresh) => {
+          if (fresh.source === 'school_web') {
+            options.onRevalidated?.(fresh);
+          }
+        })
+        .catch(() => {
+          // Keep cached data silently on background error
+        });
+    }
+    return { ...cached.data, isStale: false };
+  }
+
+  try {
+    return await fetchFresh(Boolean(options?.bypassCache));
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;

@@ -100,7 +100,7 @@ interface TodoAndSettingsViewProps {
   onNavigateTab?: (tab: TabKey) => void;
 }
 
-const SUBJECT_OPTIONS = ['국어', '수학', '영어', '과학', '사회', '역사', '체육', '미술', '음악', '기타'];
+const SUBJECT_OPTIONS = ['국어', '수학', '영어', '과학', '사회', '역사', '체육', '미술', '음악', '창체', '기타'];
 const CATEGORY_OPTIONS: TodoCategory[] = ['수행평가', '준비물', '숙제', '시험'];
 
 function profileKey(p: UserProfile): string {
