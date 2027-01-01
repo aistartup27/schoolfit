@@ -1,21 +1,21 @@
 /**
- * 스쿨핏 (SchoolFit) — Google Apps Script 백엔드 (약 500명+ 동시 접속 대응 배치 동기화)
+ * 스쿨데이 (SchoolDay) — Google Apps Script 백엔드 (약 500명+ 동시 접속 대응 배치 동기화)
  *
  * [설치 및 배포 방법]
  * 1. https://script.google.com 접속 → '새 프로젝트' 생성 → 이 코드 전체를 Code.gs에 붙여넣기
  * 2. (권장 보안 설정) 좌측 메뉴 [프로젝트 설정] → [스크립트 속성]에 아래 항목 추가:
- *    - SCRIPT_SECRET : 임의의 긴 비밀번호 문자열 (스쿨핏 서버 Secrets의 GOOGLE_SCRIPT_SECRET과 동일하게 입력)
+ *    - SCRIPT_SECRET : 임의의 긴 비밀번호 문자열 (스쿨데이 서버 Secrets의 GOOGLE_SCRIPT_SECRET과 동일하게 입력)
  *    - SPREADSHEET_ID : (선택) 기존 Google Sheets ID. 비워두면 첫 실행 시 자동으로 시트를 생성합니다.
  * 3. 우측 상단 [배포] → [새 배포] → 유형: [웹 앱]
  *    - 다음 사용자 권한으로 실행: 나(본인 계정)
  *    - 액세스 권한이 있는 사용자: 모든 사용자
  *    - [배포] 클릭 후 생성된 웹 앱 URL (https://script.google.com/macros/s/.../exec) 복사
- * 4. 스쿨핏 Secrets(환경변수)에 아래 2개 등록:
+ * 4. 스쿨데이 Secrets(환경변수)에 아래 2개 등록:
  *    - GOOGLE_SCRIPT_URL = 복사한 웹 앱 URL
  *    - GOOGLE_SCRIPT_SECRET = 2단계에서 설정한 SCRIPT_SECRET 값
  *
  * [500명 동시 접속 처리 구조]
- * - 스쿨핏 서버가 최대 50명씩 2초 간격으로 batchSync 묶음 전송 → Google Apps Script 동시 실행 제한(30개)을 초과하지 않음
+ * - 스쿨데이 서버가 최대 50명씩 2초 간격으로 batchSync 묶음 전송 → Google Apps Script 동시 실행 제한(30개)을 초과하지 않음
  * - 시트 전체를 1회 일괄 읽기/쓰기(getValues/setValues) + LockService로 동시 수정 충돌 방지
  * - 4자리 비밀번호 원문은 절대 저장하지 않으며, 서버에서 생성된 scrypt 해시(pinSalt/pinHash)만 보관
  */
@@ -79,7 +79,7 @@ function getOrCreateAccountsSheet() {
       ss = null;
     }
     if (!ss) {
-      ss = SpreadsheetApp.create('SchoolFit_Accounts_DB');
+      ss = SpreadsheetApp.create('SchoolDay_Accounts_DB');
       props.setProperty('SPREADSHEET_ID', ss.getId());
     }
   }
@@ -293,7 +293,7 @@ function getSingleAccount(normalizedUsername) {
 function doGet() {
   return jsonResponse({
     ok: true,
-    service: 'SchoolFit Apps Script Backend',
+    service: 'SchoolDay Apps Script Backend',
     version: '2.0-batch-500',
   });
 }
